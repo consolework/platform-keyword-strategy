@@ -42,12 +42,13 @@ chmod 600 .env          # 나만 읽게
 
 - 키가 없는 소스는 결과에 `no_key`로 표시되고 건너뛴다. 오류로 멈추지 않는다.
 - **네이버 쇼핑 검색 API는 쓰지 않는다.** 네이버가 2026-07-31에 이 API를 끝냈고 대체 API도 없다. 부르면 `404 SE05`가 난다. 쇼핑 쪽 근거는 데이터랩 쇼핑인사이트와 쿠팡에서 가져온다.
-- 요금 상한은 `.env`의 `APIFY_MAX_USD_PER_RUN`(수집기 한 번, 기본 0.10달러)과 `DAILY_USD_CAP`(하루, 기본 2달러)이다.
+- 요금 상한은 `.env`의 `APIFY_MAX_USD_PER_RUN`(수집기 한 번, 기본 0.10달러)과 `DAILY_USD_CAP`(하루, 기본 2달러)이다. 유튜브는 `DAILY_YOUTUBE_CAP`(하루 조회 수, 기본 40)으로 할당량을 지킨다.
+- 네이버 검색광고 키는 `NAVER_AD_API_KEY` 같은 다른 이름으로 넣어도 읽는다.
 
 ## 4. 조회하기
 
 ```bash
-# ① 무료 소스만 (기본: 네이버 · 데이터랩 · 다음 · 유튜브)
+# ① 무료 소스만 (기본: 네이버 · 데이터랩 · 다음 · 유튜브 · 네이트 · 줌 · 구글)
 python3 -m kwstrategy "파크골프" --out out/parkgolf.json
 
 # ② 예상 비용만 보기 — 아무것도 부르지 않는다
@@ -64,12 +65,15 @@ python3 -m kwstrategy "에어팟프로3" --only free,instagram --ai --out out/a.
 
 | 이름 | 소스 | 한 번 비용 (기본 개수) |
 |---|---|---|
-| `naver` `datalab` `daum` `youtube` | 무료 소스 | 0원 |
+| `naver` `datalab` `daum` `youtube` | 무료 소스 (키 필요) | 0원 |
+| `nate` `zum` | 네이트 · 줌 글 (카카오 키로 찾음) | 0원 |
+| `google` | 구글 자동완성 추천어 (키 없음, **검색량 아님**) | 0원 |
+| `bing` | 2단계 — 아직 안 부름 | - |
 | `threads` | 스레드 글 5개 | 약 0.04달러 |
 | `instagram` | 인스타 해시태그 글 10개 | 약 0.023달러 |
 | `tiktok` | 틱톡 영상 10개 | 약 0.02달러 |
 | `coupang` | 쿠팡 상품 5개 | 약 0.035달러 |
-| `free` / `all` | 무료 전부 / 전부 | `all`은 약 0.12달러 |
+| `free` / `all` | 무료 전부 / 전부 (bing 빼고) | `all`은 약 0.12달러 |
 
 - 실행할 때마다 먼저 예상 비용을 화면에 보여 준다.
 - **같은 날 같은 조회는 저장본을 다시 쓴다.** 이때 호출은 0번, 비용은 0원이다. 새로 받으려면 `--no-cache`를 붙인다.
@@ -82,15 +86,18 @@ python3 -m kwstrategy "에어팟프로3" --only free,instagram --ai --out out/a.
 
 | 칸 | 내용 |
 |---|---|
-| `platforms[]` | 플랫폼마다 하나: `naver` `youtube` `instagram` `threads` `tiktok` `coupang` `daum` |
+| `platforms[]` | 플랫폼마다 하나: `naver` `google` `youtube` `instagram` `threads` `tiktok` `coupang` `daum` `nate` `zum` |
 | `platforms[].status` | `ok` · `skipped`(고르지 않음) · `no_key` · `capped`(하루 상한) · `error` |
 | `platforms[].strategy.hashtags` | 그 플랫폼에 쓸 해시태그. 개수는 인스타 5, 틱톡 5, 스레드 3, 유튜브 3 |
 | `…strategy.detail_keywords` / `related_keywords` | 세부 키워드, 연관 키워드. `detail_note`가 있으면 일부는 추론으로 만든 후보다 |
 | `…strategy.how_to` | 그 플랫폼 공략법 몇 줄 |
 | `…strategy.product_title_words` | (쿠팡) 상품명에 자주 나오는 말 |
+| `…strategy.compare_with` | (구글) `키워드 vs ○○`로 함께 찾는 비교 대상 — 비교 글 · 영상 주제 |
+| `intent` | 검색 의도(기능 · 정보 · 비교 · 구매 · 문제해결 · 최신이슈). 규칙으로 나눈 **추론**이고 근거 URL · 날짜가 붙는다 |
+| `volumes` | 검색량 표. 네이버만 실제 숫자이고, 구글 · 빙은 2단계(`not_implemented`) |
 | `platforms[].evidence` | 근거: 숫자(`metrics`), 원문 링크와 발행일(`samples`), 같이 쓰인 태그 |
 | `summary` | 쇼핑 관점 · 숏폼 관점 점수와 한 줄 판단. **(추론)**으로 표시된다 |
-| `ai` | (`--ai`일 때) 플랫폼별 `first_line`과 `tips`. 해시태그와 숫자는 자료에 있는 것만 통과하고, 과장어와 영어 문장은 걸러진다 |
+| `ai` | (`--ai`일 때) 플랫폼별 `first_line`과 `tips`, `ai.intent`(한 줄 결론 · 콘텐츠 주제). 해시태그 · 숫자 · URL은 자료에 있는 것만 통과하고, 과장어와 영어 문장은 걸러진다 |
 | `cost_usd` · `errors` · `cached` | 이번 비용, 실패한 소스, 저장본 여부 |
 
 ## 6. HTTP 서버로 쓰기
@@ -136,7 +143,10 @@ curl -X POST 127.0.0.1:8765/lookup -H 'Content-Type: application/json' \
 - 고친 뒤에는 꼭 `python3 -m unittest discover -s tests -t .`를 돌린다. 시험은 실제로 받아 둔 응답(`tests/fixtures/`)으로 네트워크 없이 돈다.
 - `tests/fixtures/`에는 남의 SNS 글이 들어 있다. **이 저장소를 공개로 바꾸지 않는다.**
 
-## 브랜치
+## 수강생용 ZIP
 
-- `main`: 이 문서 기준.
-- `feat/portal-intent-merge`: 아직 합치지 않은 새 기능이 있다 (검색 의도 분류, 네이트·줌, 수강생용 ZIP). 써 보려면 `git checkout feat/portal-intent-merge`를 한다. 합쳐지면 main에 들어온다.
+```bash
+python3 -m kwstrategy pack                 # dist/kw-strategy.zip — .env 는 담지 않고, 키 값이 섞였는지 검사한다
+```
+
+ZIP 안의 `skill/SKILL.md` · `skill/setup.md`가 받는 사람용 설명이다.
