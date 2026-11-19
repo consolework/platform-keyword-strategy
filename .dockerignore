@@ -1,0 +1,11 @@
+.env
+.env.*
+!.env.example
+.git
+data
+out
+dist
+tests
+skill
+__pycache__
+**/__pycache__

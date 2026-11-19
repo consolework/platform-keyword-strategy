@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import hmac
 import json
+import socket
 import sys
 import threading
 from datetime import date
@@ -25,7 +26,7 @@ from .sources import SHOP_CATEGORIES, Http
 from .store import Store
 
 MAX_BODY = 4096
-LOOPBACK = {"127.0.0.1", "localhost", "::1"}
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}  # "::" 는 모든 주소라 루프백이 아니다 — 토큰이 있어야 연다
 
 
 class BadRequest(ValueError):
@@ -153,7 +154,21 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765, http: Ht
     if host not in LOOPBACK and not token:
         raise SystemExit("127.0.0.1 밖으로 열려면 .env 에 KW_SERVER_TOKEN 을 넣어 주세요")
     handler = make_handler(cfg, http or Http(cfg), Store(cfg.data_dir), today, ask, token)
+    if ":" in host:  # IPv6 (예: Fly 사설망 6PN 은 "::" 로 받아야 <앱>.internal 로 닿는다)
+        return _Server6((host, port), handler)
     return ThreadingHTTPServer((host, port), handler)
+
+
+class _Server6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        # "::" 하나로 IPv4 도 받는다 (막혀 있는 곳이면 IPv6 만)
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except (OSError, AttributeError):
+            pass
+        super().server_bind()
 
 
 def main(argv: list[str] | None = None, cfg: Config | None = None) -> int:

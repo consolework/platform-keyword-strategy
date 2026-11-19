@@ -1,0 +1,24 @@
+# 플랫폼별 키워드 공략 백엔드 — 쇼츠팩토리 v5 전용 사설 앱 (sf5 계획 20261119-alalshow-sf5-platform-strategy)
+# 공개 주소 없음: [http_service] · [[services]] 를 두지 않는다. sf5 앱만 Fly 사설망으로
+#   http://sf5-kwstrategy.internal:8765  (Authorization: Bearer <KW_SERVER_TOKEN>) 로 부른다.
+# 키 · 토큰은 `fly secrets` 로만 (여기 · 이미지에 넣지 않음). 배포: fly deploy --depot=false --remote-only --ha=false
+app = "sf5-kwstrategy"
+primary_region = "nrt"
+kill_signal = "SIGTERM"
+kill_timeout = 10
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  KW_DATA_DIR = "/tmp/kwstrategy-data"
+  # 요금 상한 (달러) — 하루 · 수집기 한 번. 값은 비밀이 아니다
+  DAILY_USD_CAP = "2.00"
+  APIFY_MAX_USD_PER_RUN = "0.10"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+[[restart]]
+  policy = "always"

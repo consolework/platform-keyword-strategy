@@ -127,6 +127,40 @@ class ServerTests(unittest.TestCase):
         cfg = fake_cfg(Path(tempfile.mkdtemp()))
         with self.assertRaises(SystemExit):
             make_server(cfg, "0.0.0.0", 0, FakeHttp())
+        with self.assertRaises(SystemExit):
+            make_server(cfg, "::", 0, FakeHttp())
+
+    def test_ipv6_any_with_token(self):
+        """Fly 사설망: "::" 로 열고 토큰으로만 받는다 (IPv6 주소로 부름)."""
+        cfg = fake_cfg(Path(tempfile.mkdtemp()))
+        cfg.env["KW_SERVER_TOKEN"] = "tok-" + "x" * 30
+        srv = make_server(cfg, "::", 0, FakeHttp(), lambda: DAY)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.base = f"http://[::1]:{srv.server_address[1]}"
+        self.assertEqual(self.call("GET", "/health")[0], 401)
+        code, body, text = self.call("GET", "/health", headers={"Authorization": "Bearer " + cfg.env["KW_SERVER_TOKEN"]})
+        self.assertEqual((code, body["ok"]), (200, True))
+        self.assertNotIn(cfg.env["KW_SERVER_TOKEN"], text)
+
+    def test_env_token_and_data_dir_from_process_env(self):
+        import os
+        from kwstrategy.config import Config
+        tmp = Path(tempfile.mkdtemp())
+        old = {k: os.environ.get(k) for k in ("KW_SERVER_TOKEN", "KW_DATA_DIR")}
+        os.environ["KW_SERVER_TOKEN"] = "tok-" + "y" * 30
+        os.environ["KW_DATA_DIR"] = str(tmp)
+        try:
+            cfg = Config.load(tmp / "none.env")
+        finally:
+            for k, v in old.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.assertEqual(cfg.data_dir, tmp)
+        self.assertIn("tok-" + "y" * 30, cfg.secrets())
 
 
 if __name__ == "__main__":

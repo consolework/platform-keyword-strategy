@@ -93,8 +93,11 @@ class Config:
     @classmethod
     def load(cls, env_file: Path | None = None) -> "Config":
         env = load_dotenv(env_file or ROOT / ".env")
-        env.update({k: v for k, v in os.environ.items() if k in SECRET_NAMES or k.startswith(("ACTOR_", "APIFY_MAX", "DAILY_USD", "DAILY_YOUTUBE_CAP"))})
-        return cls(env=env)
+        # 프로세스 환경변수(Fly 비밀값 등)는 키 · 상한 · 수집기 이름 · 서버 토큰만 받는다
+        env.update({k: v for k, v in os.environ.items()
+                    if k in SECRET_NAMES or k == "KW_SERVER_TOKEN" or k.startswith(("ACTOR_", "APIFY_MAX", "DAILY_USD", "DAILY_YOUTUBE_CAP", "DAILY_AI_CAP"))})
+        data_dir = os.environ.get("KW_DATA_DIR")
+        return cls(env=env, data_dir=Path(data_dir)) if data_dir else cls(env=env)
 
     def key(self, name: str) -> str:
         """본 이름이 비면 별칭(KEY_ALIASES)을 본다."""
@@ -120,7 +123,7 @@ class Config:
 
     def secrets(self) -> list[str]:
         """결과 · 로그에 섞여 들어가지 않았는지 검사할 값들."""
-        return [v for k, v in self.env.items() if k in SECRET_NAMES and len(v) >= 6]
+        return [v for k, v in self.env.items() if (k in SECRET_NAMES or k == "KW_SERVER_TOKEN") and len(v) >= 6]
 
     def key_state(self) -> dict[str, bool]:
         return {
