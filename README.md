@@ -19,7 +19,15 @@ python3 -m kwstrategy "파크골프" --out out/parkgolf.json
 python3 -m kwstrategy "에어팟프로3" --only free,threads,instagram --threads 5 --instagram 10 --out out/a.json
 ```
 
-- 소스 이름: `naver` `datalab` `daum` `youtube` (무료) · `threads` `instagram` `tiktok` `coupang` (유료) · `free` · `all`
+- 소스 이름: `naver` `datalab` `daum` `youtube` `nate` `zum` (무료) · `threads` `instagram` `tiktok` `coupang` (유료) · `google` `bing` (2단계, 아직 준비 중) · `free` · `all`
+  - 다음: 6종(웹 · 동영상 · 이미지 · 블로그 · 책 · 카페) 문서 수와 실제 문서, 웹 최신순.
+  - 유튜브: 관련도순 + 최신순. 하루 상한 `DAILY_YOUTUBE_CAP`(기본 40번).
+  - 네이트 · 줌: 다음 웹 검색의 `site:nate.com` / `site:zum.com` 결과 중 그 도메인 문서만. 자체 검색 API · 검색량이 아니다.
+- 결과 JSON에는 플랫폼별 공략 말고도 다음 칸이 있다.
+  - `intent`: 검색 의도(기능 · 정보 · 비교 · 구매 · 문제해결 · 최신이슈). 규칙으로 나눈 **추론**이고 근거 URL · 날짜가 붙는다.
+  - `recent_evidence`: 다음 · 유튜브 최신순 자료.
+  - `volumes`: 포털별 검색량 표. 나라 · 언어가 다른 숫자는 더하지 않는다.
+  - `--ai`를 켜면 `ai.intent`에 한줄 결론 · 시연 순서나 핵심 질문 · 콘텐츠 주제 3개가 들어간다. 근거에 없는 URL을 쓰면 의도 칸만 버린다.
 - 같은 날 같은 조회는 저장본을 다시 쓴다. 이때 호출은 0번이다. 저장 위치는 `data/cache/`이고 30일 뒤 지운다.
 - 하루 지출은 `data/ledger.json`에 쌓인다. 하루 상한(`DAILY_USD_CAP`, 기본 2달러)을 넘는 유료 호출은 부르지 않고 `capped`로 표시한다.
 - `--ai`를 붙이면 플랫폼별 첫 줄 문장과 팁을 Gemini(`gemini-2.5-flash`)로 쓴다.
