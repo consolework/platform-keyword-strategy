@@ -1,0 +1,40 @@
+{
+  "_note": "손으로 만든 작은 카카오 응답 (시험용). nate · zum 에는 가짜 도메인 문서가 하나씩 섞여 있다.",
+  "image": {
+    "meta": {"is_end": false, "pageable_count": 800, "total_count": 41230},
+    "documents": [
+      {"collection": "blog", "datetime": "2026-11-12T10:00:00.000+09:00", "display_sitename": "네이버블로그", "doc_url": "https://blog.example.kr/airpods-pro3-photo", "height": 600, "image_url": "https://img.example.kr/a.jpg", "thumbnail_url": "https://search1.kakaocdn.net/argon/a", "width": 800},
+      {"collection": "cafe", "datetime": "2026-11-10T09:00:00.000+09:00", "display_sitename": "다음카페", "doc_url": "https://cafe.example.kr/airpods-pro3-unbox", "height": 600, "image_url": "https://img.example.kr/b.jpg", "thumbnail_url": "https://search1.kakaocdn.net/argon/b", "width": 800}
+    ]
+  },
+  "book": {
+    "meta": {"is_end": true, "pageable_count": 2, "total_count": 2},
+    "documents": [
+      {"authors": ["홍길동"], "contents": "애플 기기 활용 안내", "datetime": "2026-03-01T00:00:00.000+09:00", "isbn": "0000000000 0000000000000", "price": 18000, "publisher": "예시출판", "sale_price": 16200, "status": "정상판매", "thumbnail": "", "title": "애플 기기 사용법 2026", "translators": [], "url": "https://search.daum.net/search?w=bookpage&bookId=1"},
+      {"authors": ["김예시"], "contents": "무선 이어폰 고르기", "datetime": "", "isbn": "0000000001 0000000000001", "price": 15000, "publisher": "예시출판", "sale_price": 13500, "status": "정상판매", "thumbnail": "", "title": "무선 이어폰 비교 가이드", "translators": [], "url": "https://search.daum.net/search?w=bookpage&bookId=2"}
+    ]
+  },
+  "web_recent": {
+    "meta": {"is_end": false, "pageable_count": 432, "total_count": 56950},
+    "documents": [
+      {"contents": "", "datetime": "2026-11-15T08:00:00.000+09:00", "title": "<b>에어팟</b> <b>프로3</b> 할인 가격 정리", "url": "https://news.example.kr/airpods-pro3-sale"},
+      {"contents": "", "datetime": "", "title": "<b>에어팟</b> <b>프로3</b> 사용기", "url": "https://blog.example.kr/airpods-pro3-review"},
+      {"contents": "", "datetime": "2026-11-18T21:30:00.000+09:00", "title": "<b>에어팟</b> <b>프로3</b> 펌웨어 공개", "url": "https://news.example.kr/airpods-pro3-firmware"}
+    ]
+  },
+  "nate": {
+    "meta": {"is_end": true, "pageable_count": 3, "total_count": 3},
+    "documents": [
+      {"contents": "", "datetime": "2026-11-16T12:00:00.000+09:00", "title": "<b>에어팟</b> <b>프로3</b> 국내 출시 가격", "url": "https://news.nate.com/view/20261116n00001"},
+      {"contents": "", "datetime": "2026-11-14T12:00:00.000+09:00", "title": "<b>에어팟</b> <b>프로3</b> 한쪽 안됨 질문", "url": "https://pann.nate.com/talk/123456"},
+      {"contents": "", "datetime": "2026-11-13T12:00:00.000+09:00", "title": "가짜 도메인 문서", "url": "https://news.nate.com.evil.kr/fake"}
+    ]
+  },
+  "zum": {
+    "meta": {"is_end": true, "pageable_count": 2, "total_count": 2},
+    "documents": [
+      {"contents": "", "datetime": "2026-11-11T12:00:00.000+09:00", "title": "<b>에어팟</b> <b>프로3</b> vs 버즈4 비교", "url": "https://news.zum.com/articles/1000001"},
+      {"contents": "", "datetime": "2026-11-10T12:00:00.000+09:00", "title": "가짜 도메인 문서", "url": "http://x.com/?u=zum.com"}
+    ]
+  }
+}

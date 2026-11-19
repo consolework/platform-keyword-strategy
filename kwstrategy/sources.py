@@ -130,16 +130,35 @@ def fetch_datalab(http: Http, cfg: Config, kw: str, plan: SourcePlan, shop_categ
 # ---------------------------------------------------------------- 다음 (카카오)
 
 
-def fetch_daum(http: Http, cfg: Config, kw: str, plan: SourcePlan) -> Fetched:
-    t0 = time.time()
+DAUM_KINDS = ("web", "vclip", "image", "blog", "book", "cafe")
+PORTAL_SITES = {"nate": "nate.com", "zum": "zum.com"}
+
+
+def _kakao(http: Http, cfg: Config, kind: str, params: dict) -> Any:
+    ver = "v3" if kind == "book" else "v2"
     h = {"Authorization": f"KakaoAK {cfg.key('KAKAO_REST_API_KEY')}"}
-    out: dict[str, Any] = {}
-    for kind, size in (("web", 5), ("vclip", 5), ("blog", 1), ("cafe", 1)):
-        code, body = http.request("GET", f"https://dapi.kakao.com/v2/search/{kind}?" + urllib.parse.urlencode({"query": kw, "size": size}), h)
-        out[kind] = body if code == 200 else {"_error": f"HTTP {code}"}
+    code, body = http.request("GET", f"https://dapi.kakao.com/{ver}/search/{kind}?" + urllib.parse.urlencode(params), h)
+    return body if code == 200 else {"_error": f"HTTP {code}"}
+
+
+def fetch_daum(http: Http, cfg: Config, kw: str, plan: SourcePlan) -> Fetched:
+    """6종 각 5개 + 웹 최신순 5개. 일부만 실패하면 그 칸만 {"_error"}."""
+    t0 = time.time()
+    out: dict[str, Any] = {kind: _kakao(http, cfg, kind, {"query": kw, "size": 5}) for kind in DAUM_KINDS}
+    out["web_recent"] = _kakao(http, cfg, "web", {"query": kw, "size": 5, "sort": "recency"})
     if all("_error" in v for v in out.values()):
-        return Fetched("daum", False, error="다음 4종 모두 실패", secs=round(time.time() - t0, 1))
+        return Fetched("daum", False, error="다음 6종 모두 실패", secs=round(time.time() - t0, 1))
     return Fetched("daum", True, out, secs=round(time.time() - t0, 1))
+
+
+def fetch_portal_site(http: Http, cfg: Config, kw: str, plan: SourcePlan) -> Fetched:
+    """네이트 · 줌: 자체 API 가 없어 다음 웹 검색 site:도메인 으로 대신 찾는다. 도메인 거르기는 parse 에서."""
+    t0 = time.time()
+    domain = PORTAL_SITES[plan.source]
+    body = _kakao(http, cfg, "web", {"query": f"site:{domain} {kw}", "size": 10})
+    if "_error" in body:
+        return Fetched(plan.source, False, error=f"다음 site:{domain} {body['_error']}", secs=round(time.time() - t0, 1))
+    return Fetched(plan.source, True, body, secs=round(time.time() - t0, 1))
 
 
 # ---------------------------------------------------------------- 유튜브
@@ -159,7 +178,12 @@ def fetch_youtube(http: Http, cfg: Config, kw: str, plan: SourcePlan, today: dat
         c, videos = http.request("GET", "https://www.googleapis.com/youtube/v3/videos?" + urllib.parse.urlencode({"part": "snippet,statistics,contentDetails", "id": ",".join(ids), "key": key}))
         if c != 200:
             videos = {"items": []}
-    return Fetched("youtube", True, {"search": search, "videos": videos}, secs=round(time.time() - t0, 1))
+    # 최신순은 recent_evidence 에만 쓴다 (기간 제한 없음, 조회수 통계는 따로 부르지 않음). 실패해도 소스는 ok.
+    rq = {"part": "snippet", "q": kw, "type": "video", "maxResults": 5, "regionCode": "KR", "relevanceLanguage": "ko", "order": "date", "key": key}
+    c, recent = http.request("GET", "https://www.googleapis.com/youtube/v3/search?" + urllib.parse.urlencode(rq))
+    if c != 200:
+        recent = {"_error": f"HTTP {c}"}
+    return Fetched("youtube", True, {"search": search, "videos": videos, "recent": recent}, secs=round(time.time() - t0, 1))
 
 
 # ---------------------------------------------------------------- Apify (유료)
@@ -204,8 +228,10 @@ def fetch_all(http: Http, cfg: Config, kw: str, plans: list[SourcePlan], shop_ca
             jobs[p.source] = lambda p=p: fetch_daum(http, cfg, kw, p)
         elif p.source == "youtube":
             jobs[p.source] = lambda p=p: fetch_youtube(http, cfg, kw, p)
-        elif p.source in ("nate", "zum", "google", "bing"):
-            continue  # Task 4에서 연결
+        elif p.source in PORTAL_SITES:
+            jobs[p.source] = lambda p=p: fetch_portal_site(http, cfg, kw, p)
+        elif p.source in ("google", "bing"):
+            continue  # 2단계 — make_plan 이 not_implemented 로 막지만 혹시 call=True 여도 부르지 않는다
         else:
             jobs[p.source] = lambda p=p: fetch_apify(http, cfg, kw, p, estimate_usd(p.source, p.count))
 

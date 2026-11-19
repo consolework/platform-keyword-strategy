@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime
 from pathlib import Path
@@ -19,10 +20,12 @@ from kwstrategy import parse as P  # noqa: E402
 from kwstrategy.config import Config  # noqa: E402
 from kwstrategy.plan import clamp_counts, make_plan, naver_hints, normalize_keyword, parse_only, plan_cost  # noqa: E402
 from kwstrategy.report import build_report  # noqa: E402
-from kwstrategy.sources import Fetched  # noqa: E402
+from kwstrategy.plan import SourcePlan  # noqa: E402
+from kwstrategy.sources import Fetched, fetch_daum, fetch_portal_site, fetch_youtube  # noqa: E402
 from kwstrategy.strategy import detail_and_related  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "airpods"
+EXTRA = json.loads((ROOT / "tests" / "fixtures" / "portal" / "daum_extra.json").read_text(encoding="utf-8"))
 KW = "에어팟프로3"
 ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "threads", "instagram", "tiktok", "coupang")}
 FAKE_SECRET = "SECRETVALUE123456"
@@ -57,8 +60,17 @@ class FakeHttp:
         if "datalab/shopping" in url:
             return 200, fixture("datalab").raw["shopping"].get(body["category"], {"results": [{"data": []}]})
         if "dapi.kakao.com" in url:
-            kind = url.split("/v2/search/")[1].split("?")[0]
-            return 200, fixture("daum").raw[kind]
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            query = q.get("query", [""])[0]
+            for site in ("nate", "zum"):
+                if query.startswith(f"site:{site}.com "):
+                    return 200, EXTRA[site]
+            if q.get("sort") == ["recency"]:
+                return 200, EXTRA["web_recent"]
+            kind = url.split("/search/")[1].split("?")[0]
+            return 200, fixture("daum").raw.get(kind) or EXTRA[kind]
+        if "youtube/v3/search" in url and "order=date" in url:
+            return 200, fixture("youtube").raw["search"]
         if "youtube/v3/search" in url:
             return 200, fixture("youtube").raw["search"]
         if "youtube/v3/videos" in url:
@@ -237,6 +249,59 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(is_model_name("갤럭시 3세대"))
         self.assertFalse(is_model_name("캠핑의자"))
         self.assertFalse(is_model_name("파크골프"))
+
+
+class SourceTests(unittest.TestCase):
+    def test_daum_six_kinds_and_recent(self):
+        http = FakeHttp()
+        f = fetch_daum(http, fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("daum", True))
+        self.assertTrue(f.ok)
+        self.assertEqual(set(f.raw), {"web", "vclip", "image", "blog", "book", "cafe", "web_recent"})
+        self.assertTrue(any("/v3/search/book" in u for u in http.calls))
+        self.assertTrue(any("sort=recency" in u for u in http.calls))
+        self.assertTrue(all("size=5" in u for u in http.calls))
+
+    def test_daum_partial_failure_keeps_rest(self):
+        f = fetch_daum(FakeHttp(fail={"/v3/search/book"}), fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("daum", True))
+        self.assertTrue(f.ok)
+        self.assertIn("_error", f.raw["book"])
+        self.assertNotIn("_error", f.raw["web"])
+
+    def test_daum_all_fail_is_error(self):
+        f = fetch_daum(FakeHttp(fail={"dapi.kakao.com"}), fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("daum", True))
+        self.assertFalse(f.ok)
+
+    def test_youtube_recent_added(self):
+        http = FakeHttp()
+        f = fetch_youtube(http, fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("youtube", True))
+        self.assertIn("recent", f.raw)
+        recent_url = next(u for u in http.calls if "order=date" in u)
+        self.assertIn("maxResults=5", recent_url)
+        self.assertNotIn("publishedAfter", recent_url)
+
+    def test_youtube_recent_failure_keeps_source_ok(self):
+        f = fetch_youtube(FakeHttp(fail={"order=date"}), fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("youtube", True))
+        self.assertTrue(f.ok)
+        self.assertIn("_error", f.raw["recent"])
+
+    def test_portal_site_query(self):
+        http = FakeHttp()
+        f = fetch_portal_site(http, fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("nate", True))
+        self.assertTrue(f.ok)
+        self.assertTrue(any("site%3Anate.com" in u and "size=10" in u for u in http.calls))
+        self.assertEqual(f.source, "nate")
+
+    def test_fetch_all_calls_nate_zum_not_google(self):
+        from kwstrategy.sources import fetch_all
+
+        keys = {**ALL_KEYS, "nate": True, "zum": True, "google": True, "bing": True}
+        plans = make_plan(parse_only("free,google,bing"), keys, clamp_counts({}), 0, 2)
+        http = FakeHttp()
+        got = fetch_all(http, fake_cfg(Path(tempfile.mkdtemp())), KW, plans)
+        self.assertTrue(got["nate"].ok and got["zum"].ok)
+        self.assertNotIn("google", got)
+        self.assertNotIn("bing", got)
+        self.assertTrue(any("site%3Azum.com" in u for u in http.calls))
 
 
 class ReportTests(unittest.TestCase):
