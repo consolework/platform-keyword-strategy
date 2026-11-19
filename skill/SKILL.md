@@ -31,9 +31,10 @@ python -m kwstrategy "<키워드>" --ai --out out/<키워드>.json
 python -m kwstrategy "<키워드>" --ai --only free,threads,instagram --out out/<키워드>.json
 ```
 
-- 무료: `naver`(검색광고) · `datalab` · `daum`(6종 문서 수 + 최신순) · `youtube`(관련도순 + 최신순) · `nate` · `zum`
+- 무료: `naver`(검색광고) · `datalab` · `daum`(6종 문서 수 + 최신순) · `youtube`(관련도순 + 최신순) · `nate` · `zum` · `google`(자동완성, 키 없음)
 - 네이트 · 줌은 다음 웹 검색 인덱스로 대신 찾은 문서다. 검색량이 아니다.
-- 2단계 자리: `google` · `bing`. 아직 호출하지 않는다. 계정이 생기면 켠다.
+- 구글은 자동완성 추천어만 가져온다. 검색량이 아니다. 숫자로 말하지 않는다. 구글 검색량(광고 키워드 플래너)은 2단계다.
+- 2단계 자리: 구글 검색량 · `bing`. 아직 호출하지 않는다. 계정이 생기면 켠다.
 - 유료(Apify, 선택): `threads` · `instagram` · `tiktok` · `coupang`. 부르기 전에 `--dry-run`으로 값을 먼저 본다.
 - `--out`의 폴더(`out/`)가 없으면 먼저 만든다.
 - 결과 JSON을 읽는다. 특히 `platforms` · `intent` · `recent_evidence` · `volumes` 칸을 쓴다.

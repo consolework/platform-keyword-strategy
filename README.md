@@ -19,10 +19,11 @@ python3 -m kwstrategy "파크골프" --out out/parkgolf.json
 python3 -m kwstrategy "에어팟프로3" --only free,threads,instagram --threads 5 --instagram 10 --out out/a.json
 ```
 
-- 소스 이름: `naver` `datalab` `daum` `youtube` `nate` `zum` (무료) · `threads` `instagram` `tiktok` `coupang` (유료) · `google` `bing` (2단계, 아직 준비 중) · `free` · `all`
+- 소스 이름: `naver` `datalab` `daum` `youtube` `nate` `zum` `google` (무료) · `threads` `instagram` `tiktok` `coupang` (유료) · `bing` (2단계, 아직 준비 중) · `free` · `all`
   - 다음: 6종(웹 · 동영상 · 이미지 · 블로그 · 책 · 카페) 문서 수와 실제 문서, 웹 최신순.
   - 유튜브: 관련도순 + 최신순. 하루 상한 `DAILY_YOUTUBE_CAP`(기본 40번).
   - 네이트 · 줌: 다음 웹 검색의 `site:nate.com` / `site:zum.com` 결과 중 그 도메인 문서만. 자체 검색 API · 검색량이 아니다.
+  - 구글: 키 없는 자동완성 추천어. 아래 「구글」 칸을 본다.
 - 결과 JSON에는 플랫폼별 공략 말고도 다음 칸이 있다.
   - `intent`: 검색 의도(기능 · 정보 · 비교 · 구매 · 문제해결 · 최신이슈). 규칙으로 나눈 **추론**이고 근거 URL · 날짜가 붙는다.
   - `recent_evidence`: 다음 · 유튜브 최신순 자료.
@@ -35,6 +36,25 @@ python3 -m kwstrategy "에어팟프로3" --only free,threads,instagram --threads
   - 검사에서 어긋나면 고칠 점을 붙여 한 번 더 요청하고, 또 어긋나면 문장 없이 숫자만 낸다.
   - 오늘 저장본이 있으면 소스는 다시 부르지 않고 AI만 돌린다. 하루 상한은 `DAILY_AI_CAP`(기본 50번)이다.
 - `--save-raw DIR`을 붙이면 원본 응답을 저장한다. 시험 자료를 만들 때 쓰고, 키 값은 들어가지 않는다.
+
+## 구글
+
+```bash
+python3 -m kwstrategy "에어팟프로3" --only google      # .env 없이도 된다
+```
+
+- 키 없는 공개 자동완성 주소(`suggestqueries.google.com`, 한국 · 한국어)를 부른다. 조회 한 번에 5번이다.
+  - 부르는 말: 키워드 그대로 · `키워드 ` (띄어쓰기) · `키워드 vs` · `키워드 ㄱ` · `키워드 ㅅ`.
+- 결과는 `platforms`의 `google` 칸에 들어간다.
+  - `evidence.related`: 추천어마다 `keyword` · 어느 말에서 나왔는지(`query`) · 그 말 안 순서(`rank`). 겹친 말은 한 번만 넣는다.
+  - `strategy.detail_keywords`: 키워드를 품은 추천어. 부른 말마다 돌아가며 고른다.
+  - `strategy.compare_with`: `키워드 vs X`에서 뽑은 비교 대상. `related_keywords`에도 들어간다.
+  - 해시태그는 내지 않는다. 웹 검색에는 해시태그를 쓰지 않는다.
+- **검색량이 아니다.** 순서는 구글이 보여 준 순서다. 숫자를 만들지 않는다.
+- 구글 검색량(광고 키워드 플래너)은 2단계다. `GOOGLE_ADS_DEVELOPER_TOKEN` 등 계정이 필요하고, 아직 부르지 않는다.
+  - `volumes`의 구글 줄은 `not_implemented`이다. `/health`의 `google_ads`는 키 있음/없음만 보여 준다.
+- 구글 트렌드(상대 관심도)는 넣지 않았다. 공식 키 없는 API가 없고, 비공식 주소는 쿠키가 필요하고 자주 막힌다(429).
+- 공식 API가 아닌 공개 주소라 예고 없이 바뀌거나 막힐 수 있다. 그러면 구글 칸만 `error`가 되고 나머지 소스는 그대로 나온다.
 
 ## HTTP 서버
 
@@ -83,7 +103,7 @@ python3 -m unittest discover -s tests -v   # 네트워크 없음, 실측 응답(
 | 파일 | 하는 일 |
 |---|---|
 | `kwstrategy/plan.py` | 키워드 정리 · 고른 소스 · 예상 비용 · 하루 상한 (순수) |
-| `kwstrategy/sources.py` | 소스 호출, 부수효과는 여기만 (네이버 검색광고 · 데이터랩 · 카카오 · 유튜브 · Apify) |
+| `kwstrategy/sources.py` | 소스 호출, 부수효과는 여기만 (네이버 검색광고 · 데이터랩 · 카카오 · 유튜브 · 구글 자동완성 · Apify) |
 | `kwstrategy/parse.py` | 원본 응답 → 플랫폼별 근거 (순수) |
 | `kwstrategy/ai.py` | 공략 문장 AI (선택) · 지어낸 태그·숫자 검사 · 재시도 |
 | `kwstrategy/strategy.py` | 근거 → 공략 · 쇼핑/숏폼 점수 (순수, AI 없음) |
