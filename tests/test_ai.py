@@ -20,6 +20,14 @@ def report():
     return build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
 
 
+def report_without_intent():
+    """의도 칸이 없는 예전 모양 보고서 (저장본 호환 · 근거 없음 경우)."""
+    r = report()
+    r.pop("intent", None)
+    r.pop("recent_evidence", None)
+    return r
+
+
 def good_reply(r):
     plats = {}
     for p in r["platforms"]:
@@ -192,7 +200,7 @@ class AiIntentTests(unittest.TestCase):
         self.assertEqual(len(_intent_sources(r)), 8)
 
     def test_intent_sources_tolerate_missing_fields(self):
-        self.assertEqual(_intent_sources(report()), [])
+        self.assertEqual(_intent_sources(report_without_intent()), [])
         r = report()
         r["intent"], r["recent_evidence"] = None, None
         self.assertEqual(_intent_sources(r), [])
@@ -208,7 +216,7 @@ class AiIntentTests(unittest.TestCase):
         self.assertNotIn("blog.naver.com", user, "네이버 오픈API 결과는 넣지 않는다")
 
     def test_prompt_without_intent_has_no_block(self):
-        _, user = build_prompt(report())
+        _, user = build_prompt(report_without_intent())
         self.assertNotIn("[의도]", user)
 
     def test_intent_good_passes(self):
@@ -251,7 +259,7 @@ class AiIntentTests(unittest.TestCase):
             self.assertIn(needle, problem, patch)
 
     def test_intent_ignored_when_report_has_no_evidence(self):
-        r = report()
+        r = report_without_intent()
         d = json.loads(good_reply(r))
         d["intent"] = good_intent()
         ai = write_copy(r, Ask(json.dumps(d, ensure_ascii=False)))

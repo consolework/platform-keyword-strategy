@@ -53,7 +53,6 @@ class ServiceCliTests(unittest.TestCase):
         self.assertTrue(path.exists())
         self.assertEqual(json.loads(path.read_text(encoding="utf-8"))["keyword"], KW)
 
-    @unittest.skip("Task 4/5 합친 뒤 켬")
     def test_cli_free_calls_nate_zum_and_no_secret(self):
         path = self.tmp / "out" / "result.json"
         code, out, err = run_cli([KW, "--out", str(path)], self.cfg, FakeHttp(), DAY)
