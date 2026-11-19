@@ -12,8 +12,15 @@ from typing import Any, Callable
 
 MODEL = "gemini-2.5-flash"
 BANNED = ("급등", "실시간", "폭증", "무조건", "100%", "보장")
-# 과장 표현 — 자료로 뒷받침할 수 없는 말
-HYPE = ("역대급", "자극적", "최고의", "최강", "완벽", "필수템", "대박", "미친", "레전드", "핫한", "끝판왕", "압도적", "유일한", "반드시")
+# 과장 표현 — 자료로 뒷받침할 수 없는 최상급 · 단정. 말투성 표현(필수템 · 끝판왕 등)은 허용.
+HYPE = ("최고의", "최강", "유일한", "압도적", "완벽", "반드시")
+
+
+def mask_banned(text: str) -> str:
+    """AI 입력에 넣는 자료 글 속 금지어 · 과장어를 같은 글자 수의 ○로 가린다 (AI가 따라 쓰지 않게)."""
+    for w in BANNED + HYPE:
+        text = text.replace(w, "○" * len(w))
+    return text
 
 
 ENGLISH_SENTENCE = re.compile(r"[A-Za-z]+(?:[\s',!?.]+[A-Za-z]+){3,}")
@@ -75,14 +82,14 @@ def build_prompt(report: dict, feedback: str | None = None) -> tuple[str, str]:
             lines.append("연관 키워드: " + ", ".join(s["related_keywords"][:5]))
         words = s.get("title_words") or s.get("product_title_words") or [w["word"] for w in ev.get("words") or []][:6]
         if words:
-            lines.append("자주 나온 말: " + ", ".join(words[:6]))
+            lines.append("자주 나온 말: " + mask_banned(", ".join(words[:6])))
         for m in ev.get("metrics") or []:
             if isinstance(m["value"], (int, float, str)) and m["value"] != "":
                 lines.append(f"- {m['label']}: {m['value']}")
         if p["platform"] != "naver":
             for smp in (ev.get("samples") or [])[:3]:
                 if smp.get("title"):
-                    lines.append(f"  예시 글: {smp['title'][:60]}")
+                    lines.append(f"  예시 글: {mask_banned(smp['title'][:60])}")
     user = "\n".join(lines)
     if feedback:
         user += f"\n\n앞의 답은 다음을 어겼다. 고쳐서 다시 답하라: {feedback}"

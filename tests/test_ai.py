@@ -79,11 +79,24 @@ class AiTests(unittest.TestCase):
     def test_hype_and_english_rejected(self):
         r = report()
         d = json.loads(good_reply(r))
-        d["platforms"]["youtube"]["tips"] = ["역대급 신기능을 설명하세요"]
+        d["platforms"]["youtube"]["tips"] = ["최강 신기능을 설명하세요"]
         d["platforms"]["threads"]["tips"] = ["Are the newest AirPods worth it? 처럼 물어보세요"]
         _, problem = validate(json.dumps(d, ensure_ascii=False), r)
-        self.assertIn("youtube 에 '역대급'", problem)
+        self.assertIn("youtube 에 '최강'", problem)
         self.assertIn("threads 에 영어 문장", problem)
+
+    def test_casual_tone_words_allowed(self):
+        r = report()
+        d = json.loads(good_reply(r))
+        d["platforms"]["instagram"]["tips"] = ["캠핑 필수템처럼 소개하세요", "끝판왕 비교 컷을 넣으세요"]
+        result, problem = validate(json.dumps(d, ensure_ascii=False), r)
+        self.assertEqual(problem, "")
+        self.assertIsNotNone(result)
+
+    def test_banned_words_masked_in_prompt_samples(self):
+        from kwstrategy.ai import mask_banned
+        self.assertEqual(mask_banned("검색 급등 실시간 1위"), "검색 ○○ ○○○ 1위")
+        self.assertEqual(mask_banned("내구성 끝판왕"), "내구성 끝판왕")
 
     def test_product_names_and_tags_are_not_english_sentences(self):
         r = report()
