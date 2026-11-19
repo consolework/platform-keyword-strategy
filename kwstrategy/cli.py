@@ -1,5 +1,6 @@
 """명령줄: python -m kwstrategy "에어팟프로3" --only free,threads,instagram --dry-run
-서버: python -m kwstrategy serve [--port 8765]"""
+서버: python -m kwstrategy serve [--port 8765]
+ZIP: python -m kwstrategy pack [--out dist/kw-strategy.zip]"""
 from __future__ import annotations
 
 import argparse
@@ -37,6 +38,19 @@ def run(argv: list[str] | None = None, cfg: Config | None = None, http: Http | N
         from .server import main as serve_main
 
         return serve_main(argv[1:], cfg)
+    if argv[:1] == ["pack"]:
+        from .pack import build_zip
+
+        pa = argparse.ArgumentParser(prog="kw-strategy pack", description="수강생용 스킬 ZIP 만들기 (.env 는 담지 않음, 키 값 검사)")
+        pa.add_argument("--out", default="dist/kw-strategy.zip", help="ZIP 경로 (기본 dist/kw-strategy.zip)")
+        pa_args = pa.parse_args(argv[1:])
+        try:
+            path = build_zip(Path(pa_args.out), cfg or Config.load())
+        except (RuntimeError, FileNotFoundError) as e:
+            print(f"오류: {e}", file=sys.stderr)
+            return 1
+        print(f"[ZIP] {path}", file=sys.stderr)
+        return 0
     a = build_parser().parse_args(argv)
     cfg = cfg or Config.load()
     http = http or Http(cfg)

@@ -43,6 +43,23 @@ curl -X POST 127.0.0.1:8765/lookup   -H 'Content-Type: application/json' -d '{"k
 - 브라우저에서 온 요청(Origin 있음), JSON이 아닌 POST, 이 컴퓨터 주소가 아닌 Host는 403으로 거절한다 (다른 사이트가 몰래 유료 조회를 부르지 못하게).
 - 127.0.0.1이 아닌 주소로 열려면 `.env`에 `KW_SERVER_TOKEN`을 넣어야 한다. 그러면 요청마다 `Authorization: Bearer <토큰>`이 필요하다.
 
+## 수강생용 스킬 ZIP
+
+```bash
+python3 -m kwstrategy pack                       # 기본 dist/kw-strategy.zip
+python3 -m kwstrategy pack --out dist/kw-strategy.zip
+```
+
+- ZIP 안: `kw-strategy/kwstrategy/*.py` · `SKILL.md` · `setup.md` · `.env.example` · `README.md`.
+- `.env` · `data/` · `out/` · `tests/` · `__pycache__`는 담지 않는다.
+- 담는 파일마다 `.env`의 키 값이 섞였는지 검사한다. 하나라도 걸리면 ZIP을 만들지 않는다.
+- 스킬 원본은 `skill/SKILL.md`(부르는 명령 · 답하는 순서 · 정직 규칙)와 `skill/setup.md`(설치)다.
+
+설치 (수강생):
+1. ZIP을 풀어 `kw-strategy` 폴더를 `~/.claude/skills/`(Claude Code) 또는 `~/.codex/skills/`(Codex)에 넣는다. Windows는 `%USERPROFILE%\.claude\skills\`.
+2. 폴더 안에서 `.env.example`을 `.env`로 복사하고 본인 키를 넣는다.
+3. `python3 -m kwstrategy "파크골프" --dry-run`으로 키 상태를 보고 실제 조회를 한다. 자세한 순서는 `setup.md`에 있다.
+
 ## 키
 
 `.env.example`을 보고 `.env`를 만든다. 파일 권한은 600으로 두고 git에서 뺀다. 키 값은 출력 · 로그 · 결과 파일에 넣지 않으며, 시험으로 이를 확인한다.
@@ -66,4 +83,5 @@ python3 -m unittest discover -s tests -v   # 네트워크 없음, 실측 응답(
 | `kwstrategy/store.py` | 하루 저장본 · 지출 장부 |
 | `kwstrategy/service.py` | 조회 한 번 (예상 비용 · 저장본 · 소스 · AI) — CLI와 서버가 같이 씀 |
 | `kwstrategy/server.py` | HTTP 서버 (`/health` `/estimate` `/lookup`) |
-| `kwstrategy/cli.py` | 명령줄 (`serve`로 서버) |
+| `kwstrategy/cli.py` | 명령줄 (`serve`로 서버 · `pack`으로 ZIP) |
+| `kwstrategy/pack.py` | 수강생용 스킬 ZIP · 담기 전 키 값 검사 |
