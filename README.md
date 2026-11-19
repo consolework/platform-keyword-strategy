@@ -1,0 +1,68 @@
+# kw-strategy — 플랫폼별 키워드 · 해시태그 공략 백엔드
+
+키워드 하나를 넣으면 플랫폼마다 쓸 해시태그와 키워드를 근거와 함께 JSON으로 돌려준다.
+- 쓸 말: 해시태그 · 핵심 · 세부 · 연관 키워드 · 쓰는 법
+- 근거: 숫자 · 원문 링크 · 발행일
+
+쇼츠팩토리와 연동하지 않는 독립 백엔드다. 계획은 [WORK_PLAN.md](WORK_PLAN.md)에 있다.
+
+## 실행
+
+```bash
+# 예상 비용만 보기 (호출 0)
+python3 -m kwstrategy "에어팟프로3" --only all --dry-run
+
+# 무료 소스만 부르기 (기본)
+python3 -m kwstrategy "파크골프" --out out/parkgolf.json
+
+# 유료 플랫폼은 고른 것만 부르기 · 가져올 개수 지정
+python3 -m kwstrategy "에어팟프로3" --only free,threads,instagram --threads 5 --instagram 10 --out out/a.json
+```
+
+- 소스 이름: `naver` `datalab` `daum` `youtube` (무료) · `threads` `instagram` `tiktok` `coupang` (유료) · `free` · `all`
+- 같은 날 같은 조회는 저장본을 다시 쓴다. 이때 호출은 0번이다. 저장 위치는 `data/cache/`이고 30일 뒤 지운다.
+- 하루 지출은 `data/ledger.json`에 쌓인다. 하루 상한(`DAILY_USD_CAP`, 기본 2달러)을 넘는 유료 호출은 부르지 않고 `capped`로 표시한다.
+- `--ai`를 붙이면 플랫폼별 첫 줄 문장과 팁을 Gemini(`gemini-2.5-flash`)로 쓴다.
+  - 해시태그와 숫자는 자료에 있는 것만 통과하고, 금지어(급등·실시간 등)와 첫 줄의 키워드 포함 여부도 검사한다.
+  - 검사에서 어긋나면 고칠 점을 붙여 한 번 더 요청하고, 또 어긋나면 문장 없이 숫자만 낸다.
+  - 오늘 저장본이 있으면 소스는 다시 부르지 않고 AI만 돌린다. 하루 상한은 `DAILY_AI_CAP`(기본 50번)이다.
+- `--save-raw DIR`을 붙이면 원본 응답을 저장한다. 시험 자료를 만들 때 쓰고, 키 값은 들어가지 않는다.
+
+## HTTP 서버
+
+```bash
+python3 -m kwstrategy serve --port 8765      # 기본 127.0.0.1 (이 컴퓨터에서만)
+
+curl 127.0.0.1:8765/health                                   # 소스별 키 있음/없음 (값은 안 냄)
+curl -X POST 127.0.0.1:8765/estimate -d '{"keyword":"에어팟프로3","only":["free","threads"],"counts":{"threads":5}}'
+curl -X POST 127.0.0.1:8765/lookup   -d '{"keyword":"에어팟프로3","only":["free","instagram"],"ai":true}'
+```
+
+- `/estimate`는 예상 비용만 계산하고 소스는 부르지 않는다. `/lookup` 응답은 `{"estimate", "report"}`이고, `report`는 CLI 결과와 모양이 같다.
+- 유료 플랫폼은 `only`에 넣은 것만 부른다. 기본은 무료만이다. 저장본 · 하루 상한 · AI 상한은 CLI와 같다.
+- 127.0.0.1이 아닌 주소로 열려면 `.env`에 `KW_SERVER_TOKEN`을 넣어야 한다. 그러면 요청마다 `Authorization: Bearer <토큰>`이 필요하다.
+
+## 키
+
+`.env.example`을 보고 `.env`를 만든다. 파일 권한은 600으로 두고 git에서 뺀다. 키 값은 출력 · 로그 · 결과 파일에 넣지 않으며, 시험으로 이를 확인한다.
+
+## 시험
+
+```bash
+python3 -m unittest discover -s tests -v   # 네트워크 없음, 실측 응답(에어팟프로3) 사용
+```
+
+## 구조
+
+| 파일 | 하는 일 |
+|---|---|
+| `kwstrategy/plan.py` | 키워드 정리 · 고른 소스 · 예상 비용 · 하루 상한 (순수) |
+| `kwstrategy/sources.py` | 소스 호출, 부수효과는 여기만 (네이버 검색광고 · 데이터랩 · 카카오 · 유튜브 · Apify) |
+| `kwstrategy/parse.py` | 원본 응답 → 플랫폼별 근거 (순수) |
+| `kwstrategy/ai.py` | 공략 문장 AI (선택) · 지어낸 태그·숫자 검사 · 재시도 |
+| `kwstrategy/strategy.py` | 근거 → 공략 · 쇼핑/숏폼 점수 (순수, AI 없음) |
+| `kwstrategy/report.py` | 최종 JSON |
+| `kwstrategy/store.py` | 하루 저장본 · 지출 장부 |
+| `kwstrategy/service.py` | 조회 한 번 (예상 비용 · 저장본 · 소스 · AI) — CLI와 서버가 같이 씀 |
+| `kwstrategy/server.py` | HTTP 서버 (`/health` `/estimate` `/lookup`) |
+| `kwstrategy/cli.py` | 명령줄 (`serve`로 서버) |

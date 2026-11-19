@@ -1,0 +1,286 @@
+"""네트워크 없는 시험: 저장된 실측 응답(에어팟프로3, 2026-11-19)과 가짜 HTTP 로 확인한다.
+
+실행: python3 -m unittest discover -s tests -v
+"""
+import io
+import json
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from datetime import date, datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from kwstrategy import cli  # noqa: E402
+from kwstrategy import parse as P  # noqa: E402
+from kwstrategy.config import Config  # noqa: E402
+from kwstrategy.plan import clamp_counts, make_plan, naver_hints, normalize_keyword, parse_only, plan_cost  # noqa: E402
+from kwstrategy.report import build_report  # noqa: E402
+from kwstrategy.sources import Fetched  # noqa: E402
+from kwstrategy.strategy import detail_and_related  # noqa: E402
+
+FIX = ROOT / "tests" / "fixtures" / "airpods"
+KW = "에어팟프로3"
+ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "threads", "instagram", "tiktok", "coupang")}
+FAKE_SECRET = "SECRETVALUE123456"
+
+
+def fixture(src: str) -> Fetched:
+    d = json.loads((FIX / f"{src}.json").read_text(encoding="utf-8"))
+    return Fetched(src, d["ok"], d["raw"], d.get("usd", 0.0), d.get("error", ""))
+
+
+def all_fetched() -> dict:
+    return {s: fixture(s) for s in ALL_KEYS}
+
+
+class FakeHttp:
+    """URL 로 저장된 원본을 돌려주는 가짜. 부른 횟수를 센다."""
+
+    def __init__(self, fail: set[str] = frozenset()):
+        self.calls: list[str] = []
+        self.fail = fail
+
+    def request(self, method, url, headers=None, body=None, timeout=50):
+        self.calls.append(url)
+        if any(f in url for f in self.fail):
+            return 500, {"_error": "boom"}
+        if "keywordstool" in url:
+            return 200, fixture("naver").raw["keywordstool"]
+        if "average-position-bid" in url:
+            return 200, fixture("naver").raw["bids"]["MOBILE" if body["device"] == "MOBILE" else "PC"]
+        if "datalab/search" in url:
+            return 200, fixture("datalab").raw["search"]
+        if "datalab/shopping" in url:
+            return 200, fixture("datalab").raw["shopping"].get(body["category"], {"results": [{"data": []}]})
+        if "dapi.kakao.com" in url:
+            kind = url.split("/v2/search/")[1].split("?")[0]
+            return 200, fixture("daum").raw[kind]
+        if "youtube/v3/search" in url:
+            return 200, fixture("youtube").raw["search"]
+        if "youtube/v3/videos" in url:
+            return 200, fixture("youtube").raw["videos"]
+        if "api.apify.com" in url:
+            for p in ("instagram", "tiktok", "threads", "coupang"):
+                if Config().actor(p) in url:
+                    return 201, fixture(p).raw["items"]
+        return 404, {"_error": "unknown"}
+
+
+def fake_cfg(tmp: Path) -> Config:
+    env = {k: FAKE_SECRET for k in ("APIFY_TOKEN", "NAVER_SEARCHAD_API_KEY", "NAVER_SEARCHAD_SECRET_KEY", "NAVER_SEARCHAD_CUSTOMER_ID", "NAVER_OPENAPI_CLIENT_ID", "NAVER_OPENAPI_CLIENT_SECRET", "KAKAO_REST_API_KEY", "YOUTUBE_API_KEY")}
+    return Config(env=env, data_dir=tmp)
+
+
+def run_cli(args, cfg, http, today=date(2026, 11, 19)):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = cli.run(args, cfg, http, today)
+    return code, out.getvalue(), err.getvalue()
+
+
+class PlanTests(unittest.TestCase):
+    def test_keyword_rules(self):
+        self.assertEqual(normalize_keyword("  에어팟  프로3 "), "에어팟 프로3")
+        with self.assertRaises(ValueError):
+            normalize_keyword("   ")
+        with self.assertRaises(ValueError):
+            normalize_keyword("가" * 41)
+
+    def test_default_is_free_only(self):
+        self.assertEqual(parse_only(None), {"naver", "datalab", "daum", "youtube"})
+        self.assertEqual(parse_only("free,threads,insta"), {"naver", "datalab", "daum", "youtube", "threads", "instagram"})
+        with self.assertRaises(ValueError):
+            parse_only("facebook")
+
+    def test_unpicked_paid_platforms_are_skipped_and_free(self):
+        plans = make_plan(parse_only("free,threads"), ALL_KEYS, clamp_counts({}), 0.0, 2.0)
+        by = {p.source: p for p in plans}
+        self.assertTrue(by["threads"].call)
+        for p in ("instagram", "tiktok", "coupang"):
+            self.assertEqual((by[p].call, by[p].reason), (False, "skipped"))
+        self.assertAlmostEqual(plan_cost(plans), 0.04)
+
+    def test_daily_cap_blocks_paid_calls(self):
+        plans = make_plan(parse_only("all"), ALL_KEYS, clamp_counts({}), 1.97, 2.0)
+        by = {p.source: p for p in plans}
+        self.assertTrue(by["naver"].call, "무료는 상한과 상관없음")
+        self.assertLessEqual(plan_cost(plans), 0.03 + 1e-9, "남은 예산 0.03달러 안에서만 부른다")
+        self.assertTrue(all(not by[p].call and by[p].reason == "capped" for p in ("threads", "coupang")))
+
+    def test_missing_key(self):
+        keys = dict(ALL_KEYS, youtube=False)
+        by = {p.source: p for p in make_plan(parse_only(None), keys, clamp_counts({}), 0, 2)}
+        self.assertEqual(by["youtube"].reason, "no_key")
+
+    def test_counts_clamped(self):
+        c = clamp_counts({"threads": 999, "instagram": 0})
+        self.assertEqual(c["threads"], 30)
+        self.assertEqual(c["instagram"], 10)
+
+    def test_naver_hints_add_root_for_model_numbers(self):
+        self.assertEqual(naver_hints("에어팟프로3"), ["에어팟프로3", "에어팟프로"])
+        self.assertEqual(naver_hints("갤럭시 S25"), ["갤럭시S25", "갤럭시S"])
+        self.assertEqual(naver_hints("파크골프"), ["파크골프"])
+
+
+class ParseTests(unittest.TestCase):
+    def test_under10_kept(self):
+        raw = {"keywordstool": {"keywordList": [{"relKeyword": "가나", "monthlyPcQcCnt": "< 10", "monthlyMobileQcCnt": "< 10", "compIdx": "낮음"}]}}
+        ev = P.parse_naver("가나", raw)
+        self.assertEqual(ev["status"], "under10")
+        self.assertEqual(ev["metrics"][0]["value"], "< 10")
+
+    def test_naver_real(self):
+        ev = P.parse_naver(KW, fixture("naver").raw, fixture("datalab").raw)
+        self.assertEqual(ev["status"], "ok")
+        vals = {m["label"]: m["value"] for m in ev["metrics"]}
+        self.assertGreater(vals["모바일 월 검색"], 0)
+        self.assertIn("1위", ev["bids"]["mobile"])
+        self.assertTrue(ev["trend"]["shopping"], "쇼핑인사이트 추이")
+        self.assertGreater(len(ev["related"]), 5)
+
+    def test_empty_when_keyword_missing(self):
+        self.assertEqual(P.parse_naver("없는말", {"keywordstool": {"keywordList": []}})["status"], "empty")
+
+    def test_co_tags_exclude_keyword_and_generic(self):
+        posts = [{"tags": ["에어팟프로3", "fyp", "무선이어폰"], "weight": 10}, {"tags": ["무선이어폰", "추천추천추천"], "weight": 5}]
+        good, generic = P.count_tags(posts, KW)
+        self.assertEqual([g["tag"] for g in good], ["무선이어폰"])
+        self.assertEqual(good[0]["count"], 2)
+        self.assertEqual({g["tag"] for g in generic}, {"fyp", "추천추천추천"})
+
+    def test_sns_parsers_on_real_data(self):
+        for src, fn in (("instagram", P.parse_instagram), ("tiktok", P.parse_tiktok), ("threads", P.parse_threads)):
+            ev = fn(KW, fixture(src).raw)
+            self.assertEqual(ev["status"], "ok", src)
+            self.assertTrue(ev["co_tags"], src)
+            self.assertTrue(all(s["url"].startswith("http") for s in ev["samples"] if s["url"]), src)
+
+    def test_coupang_words(self):
+        ev = P.parse_coupang(KW, fixture("coupang").raw)
+        self.assertEqual(ev["status"], "ok")
+        self.assertTrue(ev["words"])
+        self.assertIn("sponsored", ev["samples"][0])
+
+    def test_daum_and_youtube(self):
+        d = P.parse_daum(KW, fixture("daum").raw)
+        self.assertTrue(any(m["label"] == "웹문서 수" for m in d["metrics"]))
+        y = P.parse_youtube(KW, fixture("youtube").raw)
+        self.assertEqual(y["status"], "ok")
+        self.assertTrue(all("youtube.com/watch?v=" in s["url"] for s in y["samples"]))
+
+    def test_derived_detail_keywords_from_root(self):
+        ev = P.parse_naver(KW, fixture("naver").raw)
+        detail, related = detail_and_related(KW, ev)
+        self.assertTrue(detail, "뿌리말 연관어로 세부 후보")
+        self.assertTrue(all(d.startswith(KW) for d in detail))
+
+    def test_other_model_tail_is_not_borrowed(self):
+        from kwstrategy.strategy import derive_suffix
+
+        self.assertEqual(derive_suffix("에어팟프로3", "에어팟수리"), "수리")
+        self.assertEqual(derive_suffix("에어팟프로3", "에어팟프로2본체"), "", "에어팟프로2 부품은 다른 모델")
+        self.assertEqual(derive_suffix("에어팟프로3", "에어팟3세대본체"), "")
+        self.assertEqual(derive_suffix("에어팟프로3", "에어팟프로"), "")
+        self.assertEqual(derive_suffix("에어팟프로3", "삼성버즈3"), "")
+        naver = {"related": [{"keyword": "에어팟프로2본체"}, {"keyword": "에어팟한쪽분실"}, {"keyword": "에어팟중고"}]}
+        detail, _ = detail_and_related(KW, naver)
+        self.assertEqual(detail, [f"{KW} 한쪽분실", f"{KW} 중고"])
+
+
+class ReportTests(unittest.TestCase):
+    def test_full_report_shape_and_order(self):
+        plans = make_plan(parse_only("all"), ALL_KEYS, clamp_counts({}), 0, 2)
+        r = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
+        self.assertEqual([p["platform"] for p in r["platforms"]], ["naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum"])
+        ig = next(p for p in r["platforms"] if p["platform"] == "instagram")
+        self.assertEqual(ig["strategy"]["hashtags"][0], "#에어팟프로3")
+        self.assertLessEqual(len(ig["strategy"]["hashtags"]), 5)
+        th = next(p for p in r["platforms"] if p["platform"] == "threads")
+        self.assertLessEqual(len(th["strategy"]["hashtags"]), 3)
+        self.assertIsNotNone(r["summary"]["shopping"])
+        self.assertIsNotNone(r["summary"]["shortform"])
+        self.assertIn("(추론)", r["summary"]["headline"])
+
+    def test_one_failure_keeps_others(self):
+        f = all_fetched()
+        f["tiktok"] = Fetched("tiktok", False, error="HTTP 500")
+        plans = make_plan(parse_only("all"), ALL_KEYS, clamp_counts({}), 0, 2)
+        r = build_report(KW, plans, f, datetime(2026, 11, 19))
+        st = {p["platform"]: p["status"] for p in r["platforms"]}
+        self.assertEqual(st["tiktok"], "error")
+        self.assertEqual(st["instagram"], "ok")
+        self.assertEqual(r["errors"][0]["source"], "tiktok")
+
+    def test_skipped_platforms_have_no_strategy(self):
+        plans = make_plan(parse_only(None), ALL_KEYS, clamp_counts({}), 0, 2)
+        r = build_report(KW, plans, {s: v for s, v in all_fetched().items() if s in ("naver", "datalab", "daum", "youtube")}, datetime(2026, 11, 19))
+        th = next(p for p in r["platforms"] if p["platform"] == "threads")
+        self.assertEqual((th["status"], th["strategy"]), ("skipped", {}))
+        self.assertEqual(r["cost_usd"], 0.0)
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.cfg = fake_cfg(self.tmp)
+
+    def test_dry_run_calls_nothing(self):
+        http = FakeHttp()
+        code, out, err = run_cli([KW, "--only", "all", "--dry-run"], self.cfg, http)
+        self.assertEqual(code, 0)
+        self.assertEqual(http.calls, [])
+        self.assertIn("예상", err)
+
+    def test_free_only_never_calls_apify(self):
+        http = FakeHttp()
+        code, out, _ = run_cli([KW], self.cfg, http)
+        self.assertEqual(code, 0)
+        self.assertFalse(any("apify" in u for u in http.calls))
+        self.assertEqual(json.loads(out)["cost_usd"], 0.0)
+
+    def test_second_same_lookup_uses_cache(self):
+        http = FakeHttp()
+        run_cli([KW, "--only", "free,threads"], self.cfg, http)
+        n = len(http.calls)
+        _, out, err = run_cli([KW, "--only", "free,threads"], self.cfg, http)
+        self.assertEqual(len(http.calls), n, "두 번째는 호출 0")
+        self.assertTrue(json.loads(out)["cached"])
+
+    def test_spend_recorded_and_cap_respected(self):
+        from kwstrategy.store import Store
+
+        Store(self.tmp).add_spent(date(2026, 11, 19), 1.99)
+        http = FakeHttp()
+        _, out, _ = run_cli([KW, "--only", "all"], self.cfg, http)
+        r = json.loads(out)
+        self.assertFalse(any("apify" in u for u in http.calls), "상한 넘으면 유료 호출 0")
+        self.assertTrue(all(p["status"] == "capped" for p in r["platforms"] if p["platform"] in ("threads", "coupang")))
+
+    def test_no_secret_values_in_output_or_raw(self):
+        http = FakeHttp()
+        raw_dir = self.tmp / "raw"
+        _, out, err = run_cli([KW, "--only", "all", "--save-raw", str(raw_dir)], self.cfg, http)
+        self.assertNotIn(FAKE_SECRET, out + err)
+        for f in raw_dir.glob("*.json"):
+            self.assertNotIn(FAKE_SECRET, f.read_text())
+
+    def test_bad_keyword(self):
+        code, _, err = run_cli(["   "], self.cfg, FakeHttp())
+        self.assertEqual(code, 2)
+        self.assertIn("키워드", err)
+
+    def test_fixtures_have_no_real_secrets(self):
+        real = Config.load().secrets()
+        for f in FIX.glob("*.json"):
+            text = f.read_text()
+            for s in real:
+                self.assertNotIn(s, text, f.name)
+
+
+if __name__ == "__main__":
+    unittest.main()

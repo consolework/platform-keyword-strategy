@@ -1,0 +1,314 @@
+"""원본 응답 → 플랫폼별 근거(evidence). 모두 순수 함수 (네트워크 · 시계 · 파일 없음)."""
+from __future__ import annotations
+
+import math
+import re
+from collections import Counter
+from typing import Any
+
+TAG_RE = re.compile(r"#([0-9A-Za-z가-힣_]+)")
+WORD_RE = re.compile(r"[0-9A-Za-z가-힣]+")
+HTML_RE = re.compile(r"<[^>]+>")
+# 어디에나 붙는 태그 — 공략 태그에서는 빼고 따로 보여 준다
+GENERIC_TAGS = {
+    "fyp", "foryou", "foryoupage", "viral", "추천", "추천추천", "일상", "데일리", "맞팔", "선팔", "좋아요", "좋반", "소통",
+    "reels", "reel", "instagood", "instadaily", "daily", "릴스", "인스타그램", "instagram", "tiktok", "틱톡", "shorts",
+    "쇼츠", "유튜브", "youtube", "fypシ", "fy", "xyzbca", "trending", "광고", "협찬",
+}
+
+
+def squash(s: str) -> str:
+    return re.sub(r"\s+", "", (s or "")).lower()
+
+
+def strip_html(s: str) -> str:
+    return (HTML_RE.sub("", s or "").replace("&quot;", '"').replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")).strip()
+
+
+def tags_in(text: str) -> list[str]:
+    return [t.lower() for t in TAG_RE.findall(text or "")]
+
+
+def is_generic(tag: str) -> bool:
+    t = tag.lower().lstrip("#")
+    return t in GENERIC_TAGS or bool(re.fullmatch(r"(.)\1{3,}", t)) or bool(re.fullmatch(r"(추천)+", t))
+
+
+def evidence(platform: str, status: str, basis: str, **kw: Any) -> dict[str, Any]:
+    out = {"platform": platform, "status": status, "basis": basis, "metrics": [], "co_tags": [], "generic_tags": [], "words": [], "related": [], "samples": []}
+    out.update(kw)
+    return out
+
+
+def metric(label: str, value: Any, note: str = "") -> dict[str, Any]:
+    d = {"label": label, "value": value}
+    if note:
+        d["note"] = note
+    return d
+
+
+def count_tags(posts: list[dict[str, Any]], keyword: str) -> tuple[list[dict], list[dict]]:
+    """posts: [{tags:[...], weight: 재생수 등}] → (공략 후보 태그, 범용 태그). 키워드 자신은 뺀다."""
+    me = squash(keyword)
+    cnt: Counter[str] = Counter()
+    weight: Counter[str] = Counter()
+    for p in posts:
+        seen = set()
+        for t in p.get("tags") or []:
+            t = t.lower().lstrip("#")
+            if not t or t in seen or squash(t) == me:
+                continue
+            seen.add(t)
+            cnt[t] += 1
+            weight[t] += int(p.get("weight") or 0)
+    n = len(posts)
+    rows = [{"tag": t, "count": c, "of_posts": n, "weight": weight[t]} for t, c in cnt.items()]
+    rows.sort(key=lambda r: (-r["count"], -r["weight"], r["tag"]))
+    good = [r for r in rows if not is_generic(r["tag"])]
+    generic = [r for r in rows if is_generic(r["tag"])]
+    return good[:20], generic[:10]
+
+
+def count_words(texts: list[str], keyword: str, min_len: int = 2) -> list[dict]:
+    me = {squash(w) for w in WORD_RE.findall(keyword)} | {squash(keyword)}
+    c: Counter[str] = Counter()
+    for t in texts:
+        for w in set(WORD_RE.findall(strip_html(t))):
+            lw = w.lower()
+            if len(lw) >= min_len and lw not in me and not lw.isdigit():
+                c[lw] += 1
+    return [{"word": w, "count": n, "of": len(texts)} for w, n in c.most_common(20)]
+
+
+def _date(v: Any) -> str:
+    if v is None or v == "":
+        return ""
+    if isinstance(v, (int, float)):  # 초 단위 시각
+        import datetime as _dt
+
+        return _dt.datetime.utcfromtimestamp(v if v < 1e12 else v / 1000).date().isoformat()
+    return str(v)[:10]
+
+
+def _num(v: Any) -> int | None:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- 네이버
+
+
+def naver_count(v: Any) -> int | str | None:
+    """'< 10' 은 0 으로 바꾸지 않고 그대로 둔다."""
+    if isinstance(v, (int, float)):
+        return int(v)
+    if isinstance(v, str):
+        if "<" in v:
+            return "< 10"
+        try:
+            return int(v.replace(",", "").strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _vol(v: int | str | None) -> int:
+    return v if isinstance(v, int) else (5 if v == "< 10" else 0)
+
+
+def parse_naver(keyword: str, raw: dict, datalab: dict | None = None) -> dict:
+    rows = (raw.get("keywordstool") or {}).get("keywordList") or []
+    me = squash(keyword)
+    hit = next((r for r in rows if squash(r.get("relKeyword", "")) == me), None)
+    basis = "대한민국 · 최근 한 달 · PC와 모바일 따로 · 네이버 검색광고 공식"
+    if not hit:
+        ev = evidence("naver", "empty", basis)
+    else:
+        pc, mo = naver_count(hit.get("monthlyPcQcCnt")), naver_count(hit.get("monthlyMobileQcCnt"))
+        status = "under10" if pc == "< 10" and mo == "< 10" else ("zero" if pc == 0 and mo == 0 else "ok")
+        ev = evidence("naver", status, basis)
+        ev["metrics"] += [metric("PC 월 검색", pc), metric("모바일 월 검색", mo), metric("광고 경쟁", hit.get("compIdx") or "")]
+        for k, label in (("monthlyAvePcClkCnt", "PC 월 평균 클릭"), ("monthlyAveMobileClkCnt", "모바일 월 평균 클릭"), ("plAvgDepth", "평균 광고 노출 수")):
+            if hit.get(k) not in (None, ""):
+                ev["metrics"].append(metric(label, hit.get(k)))
+    related = []
+    for r in rows:
+        if squash(r.get("relKeyword", "")) == me:
+            continue
+        pc, mo = naver_count(r.get("monthlyPcQcCnt")), naver_count(r.get("monthlyMobileQcCnt"))
+        related.append({"keyword": r.get("relKeyword"), "pc": pc, "mobile": mo, "total": _vol(pc) + _vol(mo), "competition": r.get("compIdx")})
+    related.sort(key=lambda r: -r["total"])
+    ev["related"] = related[:30]
+    bids = {}
+    for dev, b in (raw.get("bids") or {}).items():
+        est = b.get("estimate") if isinstance(b, dict) else None
+        if est:
+            bids[dev.lower()] = {f"{e.get('position')}위": e.get("bid") for e in est}
+    if bids:
+        ev["metrics"].append(metric("입찰가 추정 (원, 클릭 1번)", bids, "광고 노출 순위별 평균 입찰가 추정 — 키워드 단가. 실제 낙찰가와 다를 수 있음"))
+    ev["bids"] = bids
+    if datalab:
+        ev["trend"] = parse_datalab(datalab)
+    return ev
+
+
+def parse_datalab(raw: dict) -> dict:
+    out: dict[str, Any] = {"basis": "상대값 0–100 (기간 안 최고점=100) · 검색 횟수 아님 · 네이버 데이터랩 공식"}
+    res = ((raw.get("search") or {}).get("results") or [{}])[0].get("data") or []
+    out["search"] = [{"period": d.get("period"), "ratio": round(float(d.get("ratio", 0)), 1)} for d in res]
+    best, best_sum = None, 0.0
+    for cid, body in (raw.get("shopping") or {}).items():
+        data = ((body or {}).get("results") or [{}])[0].get("data") if isinstance(body, dict) else None
+        s = sum(float(d.get("ratio", 0)) for d in (data or []))
+        if data and s > best_sum:
+            best, best_sum = (cid, data), s
+    if best:
+        from .sources import SHOP_CATEGORIES
+
+        out["shopping_category"] = SHOP_CATEGORIES.get(best[0], best[0])
+        out["shopping"] = [{"period": d.get("period"), "ratio": round(float(d.get("ratio", 0)), 1)} for d in best[1]]
+        out["shopping_basis"] = "네이버쇼핑 그 분야 안에서 이 키워드 클릭 추이 · 상대값 · 쇼핑인사이트 공식"
+    return out
+
+
+# ---------------------------------------------------------------- 다음
+
+
+def parse_daum(keyword: str, raw: dict) -> dict:
+    ev = evidence("daum", "ok", "다음 문서 수 · 검색 횟수 아님 · 카카오 공식")
+    labels = {"web": "웹문서 수", "vclip": "동영상 수", "blog": "블로그 글 수", "cafe": "카페 글 수"}
+    total_any = False
+    for kind, label in labels.items():
+        body = raw.get(kind) or {}
+        n = (body.get("meta") or {}).get("total_count") if isinstance(body, dict) else None
+        if n is not None:
+            total_any = True
+            ev["metrics"].append(metric(label, n))
+    for kind in ("web", "vclip"):
+        for d in ((raw.get(kind) or {}).get("documents") or [])[:5]:
+            url = d.get("url", "")
+            if url.startswith(("http://", "https://")):
+                ev["samples"].append({"title": strip_html(d.get("title", ""))[:80] or url, "url": url, "published": _date(d.get("datetime")), "kind": kind})
+    if not total_any:
+        ev["status"] = "empty"
+    return ev
+
+
+# ---------------------------------------------------------------- 유튜브
+
+
+def parse_youtube(keyword: str, raw: dict) -> dict:
+    vids = (raw.get("videos") or {}).get("items") or []
+    if not vids:  # 통계 호출이 실패하면 검색 결과만
+        vids = [{"id": (i.get("id") or {}).get("videoId"), "snippet": i.get("snippet") or {}, "statistics": {}} for i in (raw.get("search") or {}).get("items") or []]
+    ev = evidence("youtube", "ok" if vids else "empty", "최근 60일 · 한국 · 관련도순 영상 · 조회수는 영상별 누적 · 유튜브 공식")
+    posts, titles = [], []
+    for v in vids:
+        sn, st = v.get("snippet") or {}, v.get("statistics") or {}
+        vid = v.get("id") if isinstance(v.get("id"), str) else (v.get("id") or {}).get("videoId")
+        tags = [t.replace(" ", "").lower() for t in (sn.get("tags") or [])] + tags_in(sn.get("title", "")) + tags_in(sn.get("description", ""))
+        views = _num(st.get("viewCount"))
+        posts.append({"tags": tags, "weight": views or 0})
+        titles.append(sn.get("title", ""))
+        ev["samples"].append({"title": strip_html(sn.get("title", ""))[:80], "url": f"https://www.youtube.com/watch?v={vid}" if vid else "", "published": _date(sn.get("publishedAt")), "channel": sn.get("channelTitle", ""), "views": views, "likes": _num(st.get("likeCount"))})
+    ev["co_tags"], ev["generic_tags"] = count_tags(posts, keyword)
+    ev["words"] = count_words(titles, keyword)
+    views = sorted(s["views"] for s in ev["samples"] if s["views"] is not None)
+    if views:
+        ev["metrics"] += [metric("영상 수", len(views)), metric("조회수 가운데값", views[len(views) // 2]), metric("조회수 최고", views[-1])]
+    return ev
+
+
+# ---------------------------------------------------------------- Apify 플랫폼
+
+
+def _sns(platform: str, keyword: str, items: list[dict], basis: str, get: dict[str, Any], limit: int) -> dict:
+    items = items[:limit]
+    ev = evidence(platform, "ok" if items else "empty", basis)
+    posts, texts, plays = [], [], []
+    for it in items:
+        tags = get["tags"](it)
+        w = get["weight"](it)
+        posts.append({"tags": tags, "weight": w or 0})
+        texts.append(get["text"](it))
+        if w is not None:
+            plays.append(w)
+        ev["samples"].append({"title": " ".join((get["text"](it) or "").split())[:80], "url": get["url"](it) or "", "published": _date(get["date"](it)), **get["extra"](it)})
+    ev["co_tags"], ev["generic_tags"] = count_tags(posts, keyword)
+    ev["words"] = count_words(texts, keyword)
+    ev["metrics"].append(metric("모은 글 수", len(items)))
+    if plays:
+        plays.sort()
+        ev["metrics"] += [metric(get["weight_label"] + " 가운데값", plays[len(plays) // 2]), metric(get["weight_label"] + " 최고", plays[-1])]
+    return ev
+
+
+def parse_instagram(keyword: str, raw: dict, limit: int = 50) -> dict:
+    def tags(it):
+        return [t.lower() for t in (it.get("hashtags") or [])] or tags_in(it.get("caption", ""))
+
+    return _sns("instagram", keyword, raw.get("items") or [], "해시태그 최근·인기 게시물에서 함께 쓰인 태그 수 · 게시물 수는 제공 안 됨 · 외부 수집 서비스 경유", {
+        "tags": tags,
+        "weight": lambda it: _num(it.get("videoPlayCount") or it.get("igPlayCount") or it.get("likesCount")),
+        "weight_label": "재생/좋아요",
+        "text": lambda it: it.get("caption", ""),
+        "url": lambda it: it.get("url"),
+        "date": lambda it: it.get("timestamp"),
+        "extra": lambda it: {"likes": _num(it.get("likesCount")), "comments": _num(it.get("commentsCount")), "plays": _num(it.get("videoPlayCount") or it.get("igPlayCount"))},
+    }, limit)
+
+
+def parse_tiktok(keyword: str, raw: dict, limit: int = 50) -> dict:
+    def tags(it):
+        hs = it.get("hashtags") or []
+        return [(h.get("name") if isinstance(h, dict) else str(h)).lower() for h in hs if h] or tags_in(it.get("text", ""))
+
+    return _sns("tiktok", keyword, raw.get("items") or [], "해시태그 영상에서 함께 쓰인 태그 수 · 재생수는 영상별 · 외부 수집 서비스 경유", {
+        "tags": tags,
+        "weight": lambda it: _num(it.get("playCount")),
+        "weight_label": "재생수",
+        "text": lambda it: it.get("text", ""),
+        "url": lambda it: it.get("webVideoUrl"),
+        "date": lambda it: it.get("createTimeISO") or it.get("createTime"),
+        "extra": lambda it: {"plays": _num(it.get("playCount")), "likes": _num(it.get("diggCount")), "shares": _num(it.get("shareCount"))},
+    }, limit)
+
+
+def parse_threads(keyword: str, raw: dict, limit: int = 30) -> dict:
+    def tags(it):
+        hs = it.get("hashtags") or []
+        return [str(h.get("name") if isinstance(h, dict) else h).lower().lstrip("#") for h in hs if h] or tags_in(it.get("text", ""))
+
+    return _sns("threads", keyword, raw.get("items") or [], "키워드 최신 글 · 글마다 조회 · 좋아요 · 외부 수집 서비스 경유", {
+        "tags": tags,
+        "weight": lambda it: _num(it.get("view_count") or it.get("like_count")),
+        "weight_label": "조회",
+        "text": lambda it: it.get("text", ""),
+        "url": lambda it: it.get("url"),
+        "date": lambda it: it.get("created_at"),
+        "extra": lambda it: {"views": _num(it.get("view_count")), "likes": _num(it.get("like_count")), "replies": _num(it.get("reply_count"))},
+    }, limit)
+
+
+def parse_coupang(keyword: str, raw: dict, limit: int = 30) -> dict:
+    items = (raw.get("items") or [])[:limit]
+    ev = evidence("coupang", "ok" if items else "empty", "쿠팡 검색 상위 상품 · 광고 상품 표시 · 외부 수집 서비스 경유")
+    names = []
+    for it in items:
+        name = it.get("name") or it.get("title") or ""
+        names.append(name)
+        ev["samples"].append({"title": name[:80], "url": it.get("url", ""), "price": _num(it.get("price")), "rating": it.get("ratingAverage"), "reviews": _num(it.get("ratingCount")), "sponsored": bool(it.get("sponsored")), "rank": _num(it.get("searchRank")), "rocket": bool(it.get("rocketDelivery"))})
+    ev["words"] = count_words(names, keyword)
+    prices = sorted(s["price"] for s in ev["samples"] if s["price"])
+    if prices:
+        ev["metrics"] += [metric("상품 수", len(items)), metric("가격 가운데값 (원)", prices[len(prices) // 2]), metric("광고 상품", sum(1 for s in ev["samples"] if s["sponsored"]))]
+    return ev
+
+
+def log_score(v: float, lo: float, hi: float) -> int:
+    """v 를 로그 눈금 lo..hi → 0..100."""
+    if v <= lo:
+        return 0
+    return int(min(100, round((math.log10(v) - math.log10(lo)) / (math.log10(hi) - math.log10(lo)) * 100)))
