@@ -72,7 +72,8 @@ class ServerTests(unittest.TestCase):
         for k in ("nate", "zum", "google", "bing"):
             self.assertIn(k, d["keys"])
         self.assertTrue(d["keys"]["nate"], "카카오 키로 네이트 · 줌")
-        self.assertFalse(d["keys"]["google"], "2단계 키 없음")
+        self.assertTrue(d["keys"]["google"], "구글 자동완성은 키 없이")
+        self.assertFalse(d["keys"]["google_ads"], "2단계 키 없음")
 
     def test_estimate_calls_nothing(self):
         self.start()

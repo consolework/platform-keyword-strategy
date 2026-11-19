@@ -8,8 +8,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # 무료 소스 / 2단계 자리(계정 필요, 아직 안 부름) / 유료(Apify) 플랫폼
-FREE_SOURCES = ("naver", "datalab", "daum", "youtube", "nate", "zum")
-STAGE2_SOURCES = ("google", "bing")
+# google = 키 없는 공개 자동완성 (검색량 아님). 구글 검색량(광고 키워드 플래너)은 2단계 — 아직 안 부른다.
+FREE_SOURCES = ("naver", "datalab", "daum", "youtube", "nate", "zum", "google")
+STAGE2_SOURCES = ("bing",)
 PAID_PLATFORMS = ("threads", "instagram", "tiktok", "coupang")
 ALL_SOURCES = FREE_SOURCES + STAGE2_SOURCES + PAID_PLATFORMS
 
@@ -123,8 +124,10 @@ class Config:
             # 네이트 · 줌 = 카카오(다음 웹 검색 site:) 로 찾는다
             "nate": self.has("KAKAO_REST_API_KEY"),
             "zum": self.has("KAKAO_REST_API_KEY"),
+            # 구글 자동완성은 키가 필요 없다. 구글 광고(검색량)는 2단계 — 키 있음/없음만 보여 준다
+            "google": True,
+            "google_ads": self.has("GOOGLE_ADS_DEVELOPER_TOKEN"),
             # 2단계: 키가 있어도 아직 not_implemented (plan 에서 정함)
-            "google": self.has("GOOGLE_ADS_DEVELOPER_TOKEN"),
             "bing": self.has("BING_ADS_DEVELOPER_TOKEN"),
             **{p: self.has("APIFY_TOKEN") for p in PAID_PLATFORMS},
         }

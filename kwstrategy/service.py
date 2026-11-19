@@ -43,6 +43,8 @@ class Estimate:
         for p in self.plans:
             if p.call and p.source in PAID_PLATFORMS:
                 out.append(f"{p.source}: 부름 · 예상 {estimate_usd(p.source, p.count):.3f}달러 ({p.count}개)")
+            elif p.call and p.source == "google":
+                out.append("google: 부름 · 무료 (자동완성, 키 없음 · 검색량은 아직 안 부름)")
             elif p.call:
                 out.append(f"{p.source}: 부름 · 무료")
             else:

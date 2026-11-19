@@ -19,7 +19,7 @@ from .store import Store
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="kw-strategy", description="키워드 하나 → 플랫폼별 해시태그 · 키워드 공략과 근거 (JSON)")
     ap.add_argument("keyword")
-    ap.add_argument("--only", help=(f"부를 소스 (쉼표). 기본 free(무료만: {', '.join(FREE_SOURCES)} — 네이트 · 줌은 카카오 키로). "
+    ap.add_argument("--only", help=(f"부를 소스 (쉼표). 기본 free(무료만: {', '.join(FREE_SOURCES)} — 네이트 · 줌은 카카오 키로, 구글은 키 없는 자동완성). "
                                     f"가능: {', '.join(ALL_SOURCES)}, free, all. {' · '.join(STAGE2_SOURCES)}는 2단계(아직 준비 중, all에 안 들어감)"))
     for p in PAID_PLATFORMS:
         ap.add_argument(f"--{p}", type=int, metavar="N", help=f"{p} 가져올 개수")

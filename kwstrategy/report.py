@@ -18,11 +18,13 @@ PARSERS = {
     "coupang": P.parse_coupang,
     "nate": lambda kw, raw: P.parse_portal_site("nate", kw, raw),
     "zum": lambda kw, raw: P.parse_portal_site("zum", kw, raw),
+    "google": P.parse_google,
 }
 NO_STRATEGY = ("nate", "zum")  # 다음 인덱스 대체 연결 — 근거만 보여 주고 공략은 내지 않는다
 RECENT_SOURCES = (("daum", "daum_web"), ("youtube", "youtube"))
 # 의도 분류에 넣는 문서 제목의 출처. 네이버 오픈API(블로그 · 뉴스) 결과는 약관상 넣지 않는다 — 여기 없는 이름은 안 들어간다.
 INTENT_SAMPLE_SOURCES = ("daum", "youtube", "nate", "zum", "instagram", "threads", "tiktok", "coupang")
+# 검색량 표의 다른 포털 자리. 구글은 자동완성만 부르고 검색량(광고 키워드 플래너)은 아직 안 부른다.
 STAGE2_VOLUMES = (("google", "KR", "ko"), ("bing", "US", "en"))
 
 
@@ -46,6 +48,13 @@ def volumes(naver: dict, by_plan: dict[str, SourcePlan]) -> list[dict]:
              "pc": _metric(naver, "PC 월 검색"), "mobile": _metric(naver, "모바일 월 검색"), "competition": _metric(naver, "광고 경쟁")}]
     for portal, country, lang in STAGE2_VOLUMES:
         p = by_plan.get(portal)
+        if portal == "google":
+            # 고른 것은 자동완성. 검색량은 늘 not_implemented — 숫자를 지어내지 않는다.
+            row = {"portal": portal, "country": country, "language": lang, "status": "not_implemented" if p and p.reason != "skipped" else "skipped"}
+            if row["status"] == "not_implemented":
+                row["note"] = P.GOOGLE_VOLUME_NOTE
+            rows.append(row)
+            continue
         rows.append({"portal": portal, "country": country, "language": lang, "status": (p.reason or "not_implemented") if p else "skipped"})
     return rows
 
@@ -122,6 +131,7 @@ def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any],
             "외부 수집 서비스 값은 근거 칸에 그렇게 적었어요",
             "날짜는 글이 올라온 날(발행일)이에요",
             "네이트 · 줌은 다음 인덱스로 찾은 문서예요 — 자체 검색량이 아니에요",
+            "구글은 자동완성 추천어예요 — 검색량이 아니에요",
         ],
     }
 

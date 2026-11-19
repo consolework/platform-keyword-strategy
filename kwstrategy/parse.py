@@ -238,6 +238,41 @@ def parse_portal_site(platform: str, keyword: str, raw: dict) -> dict:
     return ev
 
 
+# ---------------------------------------------------------------- 구글 자동완성
+
+GOOGLE_VOLUME_NOTE = "구글 검색량은 광고 키워드 플래너(2단계, GOOGLE_ADS_DEVELOPER_TOKEN 등 계정 필요) — 아직 안 불러요"
+
+
+def parse_google(keyword: str, raw: dict) -> dict:
+    """구글 자동완성 추천어 → related (처음 나온 순서 · 겹치면 한 번). 검색량 숫자는 없다 — 지어내지 않는다.
+    related 한 줄: {keyword, query(어느 말에서 나왔나), rank(그 말 안 순서, 1부터)}. 키워드 자신 · 넣은 말 그대로는 뺀다."""
+    ev = evidence("google", "ok", "구글 자동완성 추천어 · 한국 · 한국어 · 검색량 아님 (순서는 구글이 보여 준 순서) · 키 없는 공개 주소",
+                  suggestion_only=True, volume={"status": "not_implemented", "note": GOOGLE_VOLUME_NOTE})
+    me = squash(keyword)
+    seen: set[str] = set()
+    asked, failed = 0, 0
+    for row in (raw.get("queries") or []) if isinstance(raw, dict) else []:
+        if not isinstance(row, dict) or "_error" in row:
+            failed += 1
+            continue
+        asked += 1
+        q = squash(row.get("q", ""))
+        for i, s in enumerate(row.get("suggestions") or []):
+            k = " ".join(str(s).split())
+            sk = squash(k)
+            if not sk or sk == me or sk == q or sk in seen:  # 넣은 말을 그대로 돌려준 것은 뺀다
+                continue
+            seen.add(sk)
+            ev["related"].append({"keyword": k, "query": row.get("q", ""), "rank": i + 1})
+    ev["related"] = ev["related"][:40]
+    ev["metrics"] += [metric("추천어 수", len(ev["related"]), "겹친 말은 한 번만 · 검색 횟수 아님"), metric("부른 말 수", asked)]
+    if failed:
+        ev["metrics"].append(metric("실패한 말 수", failed))
+    if not ev["related"]:
+        ev["status"] = "empty"
+    return ev
+
+
 # ---------------------------------------------------------------- 최신순 자료
 
 

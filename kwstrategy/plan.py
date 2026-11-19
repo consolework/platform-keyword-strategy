@@ -43,7 +43,7 @@ def naver_hints(kw: str) -> list[str]:
 
 
 def parse_only(only: str | None) -> set[str]:
-    """--only 값 → 부를 소스 집합. 비면 무료 소스만. 2단계(google · bing)는 free · all 에 안 들고 이름으로 고를 때만."""
+    """--only 값 → 부를 소스 집합. 비면 무료 소스만. 2단계(bing)는 free · all 에 안 들고 이름으로 고를 때만."""
     if not only:
         return set(FREE_SOURCES)
     picked = {s.strip().lower() for s in only.split(",") if s.strip()}
@@ -62,6 +62,15 @@ def parse_only(only: str | None) -> set[str]:
     return out
 
 
+# 구글 자동완성: 키워드 그대로 + 뒤에 붙는 말 몇 개. 한 번 조회에 5번까지.
+GOOGLE_SUFFIXES = ("", " ", " vs", " ㄱ", " ㅅ")
+
+
+def google_queries(kw: str) -> list[str]:
+    """구글 자동완성에 넣을 말 (최대 5개). 예: 에어팟프로3 → [에어팟프로3, '에어팟프로3 ', 에어팟프로3 vs, 에어팟프로3 ㄱ, 에어팟프로3 ㅅ]"""
+    return [kw + s for s in GOOGLE_SUFFIXES][:5]
+
+
 def clamp_counts(counts: dict[str, int | None]) -> dict[str, int]:
     return {p: max(1, min(MAX_COUNT[p], int(counts.get(p) or DEFAULT_COUNT[p]))) for p in PAID_PLATFORMS}
 
@@ -76,7 +85,7 @@ def make_plan(
     selected: set[str], keys: dict[str, bool], counts: dict[str, int], spent_today: float, daily_cap: float, youtube_left: int = 1_000_000
 ) -> list[SourcePlan]:
     """고른 것만 부른다. 유료는 오늘 쓴 돈 + 예상이 하루 상한을 넘으면 capped.
-    google · bing 은 고르면 항상 not_implemented (2단계). youtube 는 오늘 남은 조회 수가 0 이하면 capped."""
+    bing 은 고르면 항상 not_implemented (2단계). youtube 는 오늘 남은 조회 수가 0 이하면 capped."""
     plans: list[SourcePlan] = []
     budget = daily_cap - spent_today
     for s in ALL_SOURCES:

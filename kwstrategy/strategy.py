@@ -6,7 +6,7 @@ from typing import Any
 from .parse import log_score, squash
 from .plan import is_model_name
 
-ORDER = ("naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum", "nate", "zum")
+ORDER = ("naver", "google", "youtube", "instagram", "threads", "tiktok", "coupang", "daum", "nate", "zum")
 HASHTAG_COUNT = {"instagram": 5, "threads": 3, "tiktok": 5, "youtube": 3}
 
 
@@ -51,6 +51,59 @@ def detail_and_related(keyword: str, naver: dict | None, n: int = 6) -> tuple[li
     return detail[:n], related[:n]
 
 
+def google_compare(keyword: str, ev: dict, n: int = 6) -> list[str]:
+    """'키워드 vs X' 추천어에서 X 의 첫 낱말 (비교 대상). 예: 에어팟프로3 vs 버즈4프로 → 버즈4프로"""
+    me = squash(keyword)
+    out: list[str] = []
+    for r in ev.get("related") or []:
+        k = r.get("keyword") or ""
+        low = k.lower()
+        i = low.find(" vs ")
+        if i < 0 or squash(k[:i]) != me:
+            continue
+        rest = k[i + 4:].split()
+        word = rest[0] if rest else ""
+        if len(word) >= 2 and squash(word) != me and word not in out:
+            out.append(word)
+    return out[:n]
+
+
+def google_detail_and_related(keyword: str, ev: dict, n: int = 10) -> tuple[list[str], list[str]]:
+    """구글 자동완성 → 세부(키워드를 품은 말) / 연관(키워드를 안 품은 말 + 'vs' 비교 대상).
+    세부는 부른 말마다 돌아가며 하나씩 (첫 말 추천어만 몰리지 않게). 그 안 순서는 구글이 보여 준 순서 — 검색량 순 아님."""
+    me = squash(keyword)
+    by_q: dict[str, list[str]] = {}
+    related: list[str] = []
+    for r in ev.get("related") or []:
+        k = r.get("keyword") or ""
+        if " vs " in k.lower():
+            continue  # 비교 대상은 google_compare 로
+        if me in squash(k):
+            by_q.setdefault(r.get("query") or "", []).append(k)
+        else:
+            related.append(k)
+    detail: list[str] = []
+    lists = list(by_q.values())
+    for i in range(max((len(x) for x in lists), default=0)):
+        for x in lists:
+            if i < len(x) and x[i] not in detail:
+                detail.append(x[i])
+    for c in google_compare(keyword, ev):
+        if c not in related:
+            related.append(c)
+    return detail[:n], related[:n]
+
+
+def google_tails(keyword: str, detail: list[str], n: int = 6) -> list[str]:
+    """세부 키워드에서 키워드 바로 뒤에 붙은 말만. 예: 에어팟프로3 노트북 연결 → 노트북 연결"""
+    out = []
+    for d in detail:
+        tail = d[len(keyword):].strip() if d.lower().startswith(keyword.lower()) else ""
+        if tail and tail not in out:
+            out.append(tail)
+    return out[:n]
+
+
 def _top_tags(ev: dict, n: int) -> list[str]:
     """함께 쓰인 태그. 글이 5개 이상이면 2개 글 이상에 나온 태그만 (글 하나에만 몰린 태그는 잡음)."""
     rows = ev.get("co_tags") or []
@@ -83,6 +136,20 @@ def platform_strategy(keyword: str, ev: dict, naver: dict | None) -> dict[str, A
     if ev["status"] not in ("ok", "under10", "zero"):
         return {}
     s: dict[str, Any] = {"core_keywords": [keyword], "detail_keywords": detail, "related_keywords": related, "hashtags": [], "how_to": []}
+    if p == "google":
+        # 구글은 자동완성 추천어로만 고른다 (네이버 연관어를 섞지 않음). 해시태그는 웹 검색에 안 쓴다.
+        g_detail, g_related = google_detail_and_related(keyword, ev)
+        tails = google_tails(keyword, g_detail)
+        s.update(detail_keywords=g_detail, related_keywords=g_related, compare_with=google_compare(keyword, ev), source="google_autocomplete",
+                 detail_note="구글 자동완성 추천어예요 — 검색량 숫자가 아니고, 순서는 구글이 보여 준 순서예요")
+        s["how_to"] = [
+            "구글 · 블로그 글 제목은 '핵심 키워드 + 자동완성에 붙는 말' 한 줄",
+            f"자동완성에 자주 붙는 말: {', '.join(tails[:5])} — 소제목이나 FAQ 질문으로 쓰세요" if tails else "자동완성 추천어가 적어요 — 기본 키워드로 먼저 쓰세요",
+            "검색량 숫자는 없어요 — 많이 찾는지는 네이버 검색량 칸으로 확인하세요",
+        ]
+        if s["compare_with"]:
+            s["how_to"].insert(2, f"'vs'로 함께 찾는 비교 대상: {', '.join(s['compare_with'][:4])} — 비교 글 · 영상 주제로")
+        return s
     real = {r.get("keyword") for r in (naver or {}).get("related") or []}
     if any(d not in real for d in detail):
         s["detail_note"] = "일부 세부 키워드는 뿌리말 연관어를 키워드에 붙여 만든 후보예요 (검색량 확인 안 됨, 해시태그로는 안 씀)"

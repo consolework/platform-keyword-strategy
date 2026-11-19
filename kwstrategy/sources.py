@@ -186,6 +186,34 @@ def fetch_youtube(http: Http, cfg: Config, kw: str, plan: SourcePlan, today: dat
     return Fetched("youtube", True, {"search": search, "videos": videos, "recent": recent}, secs=round(time.time() - t0, 1))
 
 
+# ---------------------------------------------------------------- 구글 자동완성 (키 없음)
+
+
+GOOGLE_SUGGEST = "https://suggestqueries.google.com/complete/search?"
+
+
+def fetch_google(http: Http, cfg: Config, kw: str, plan: SourcePlan) -> Fetched:
+    """구글 자동완성 (공개 주소, 키 없음). 키워드 + 뒤에 붙는 말 최대 5번. 검색량은 주지 않는다.
+    raw = {"queries": [{"q", "suggestions"} 또는 {"q", "_error"}]}. 일부만 실패하면 그 줄만 _error."""
+    from .plan import google_queries
+
+    t0 = time.time()
+
+    def one(q: str) -> dict:
+        params = {"client": "firefox", "hl": "ko", "gl": "kr", "ie": "utf-8", "oe": "utf-8", "q": q}
+        code, body = http.request("GET", GOOGLE_SUGGEST + urllib.parse.urlencode(params), timeout=15)
+        # 모양: ["질문", ["추천어", ...], ...]
+        if code != 200 or not isinstance(body, list) or len(body) < 2 or not isinstance(body[1], list):
+            return {"q": q, "_error": f"HTTP {code}"}
+        return {"q": q, "suggestions": [x for x in body[1] if isinstance(x, str)]}
+
+    with ThreadPoolExecutor(5) as ex:
+        rows = list(ex.map(one, google_queries(kw)))
+    if all("_error" in r for r in rows):
+        return Fetched("google", False, error="구글 자동완성 모두 실패 " + rows[0]["_error"], secs=round(time.time() - t0, 1))
+    return Fetched("google", True, {"queries": rows}, secs=round(time.time() - t0, 1))
+
+
 # ---------------------------------------------------------------- Apify (유료)
 
 
@@ -230,7 +258,9 @@ def fetch_all(http: Http, cfg: Config, kw: str, plans: list[SourcePlan], shop_ca
             jobs[p.source] = lambda p=p: fetch_youtube(http, cfg, kw, p)
         elif p.source in PORTAL_SITES:
             jobs[p.source] = lambda p=p: fetch_portal_site(http, cfg, kw, p)
-        elif p.source in ("google", "bing"):
+        elif p.source == "google":
+            jobs[p.source] = lambda p=p: fetch_google(http, cfg, kw, p)
+        elif p.source == "bing":
             continue  # 2단계 — make_plan 이 not_implemented 로 막지만 혹시 call=True 여도 부르지 않는다
         else:
             jobs[p.source] = lambda p=p: fetch_apify(http, cfg, kw, p, estimate_usd(p.source, p.count))
