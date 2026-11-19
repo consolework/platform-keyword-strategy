@@ -27,7 +27,7 @@ from kwstrategy.strategy import detail_and_related  # noqa: E402
 FIX = ROOT / "tests" / "fixtures" / "airpods"
 EXTRA = json.loads((ROOT / "tests" / "fixtures" / "portal" / "daum_extra.json").read_text(encoding="utf-8"))
 KW = "에어팟프로3"
-ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "threads", "instagram", "tiktok", "coupang")}
+ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "nate", "zum", "threads", "instagram", "tiktok", "coupang")}
 FAKE_SECRET = "SECRETVALUE123456"
 
 
@@ -37,7 +37,18 @@ def fixture(src: str) -> Fetched:
 
 
 def all_fetched() -> dict:
-    return {s: fixture(s) for s in ALL_KEYS}
+    """airpods 실측 + 실측에 없는 칸(다음 image · book · web_recent, 유튜브 recent, 네이트 · 줌)은 daum_extra.json 으로."""
+    out = {s: fixture(s) for s in ALL_KEYS if s not in ("nate", "zum")}
+    out["daum"].raw = {**out["daum"].raw, **{k: EXTRA[k] for k in ("image", "book", "web_recent")}}
+    out["youtube"].raw = {**out["youtube"].raw, "recent": out["youtube"].raw["search"]}
+    for site in ("nate", "zum"):
+        out[site] = Fetched(site, True, EXTRA[site])
+    return out
+
+
+def full_report(fetched: dict | None = None, only: str = "all") -> dict:
+    plans = make_plan(parse_only(only), ALL_KEYS, clamp_counts({}), 0, 2)
+    return build_report(KW, plans, fetched or all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
 
 
 class FakeHttp:
@@ -218,6 +229,58 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(y["status"], "ok")
         self.assertTrue(all("youtube.com/watch?v=" in s["url"] for s in y["samples"]))
 
+    def test_daum_six_kinds_metrics_and_samples(self):
+        raw = all_fetched()["daum"].raw
+        d = P.parse_daum(KW, raw)
+        self.assertEqual([m["label"] for m in d["metrics"]], ["웹문서 수", "동영상 수", "이미지 수", "블로그 글 수", "책 수", "카페 글 수"])
+        kinds = {s["kind"] for s in d["samples"]}
+        self.assertEqual(kinds, {"web", "vclip", "image", "blog", "book", "cafe"})
+        self.assertTrue(all(s["url"].startswith(("http://", "https://")) for s in d["samples"]))
+        self.assertTrue(all(sum(1 for s in d["samples"] if s["kind"] == k) <= 5 for k in kinds))
+        self.assertNotIn("web_recent", kinds)
+
+    def test_daum_failed_kind_is_dropped(self):
+        raw = {**all_fetched()["daum"].raw, "book": {"_error": "HTTP 500"}}
+        d = P.parse_daum(KW, raw)
+        labels = [m["label"] for m in d["metrics"]]
+        self.assertNotIn("책 수", labels)
+        self.assertIn("웹문서 수", labels)
+        self.assertEqual(d["status"], "ok")
+
+    def test_portal_site_filters_lookalike_domains(self):
+        raw = {"documents": [{"url": "https://news.nate.com/a", "title": "a"}, {"url": "https://news.nate.com.evil.kr/b", "title": "b"},
+                             {"url": "http://x.com/?u=nate.com", "title": "c"}, {"url": "javascript:alert(1)", "title": "d"}]}
+        ev = P.parse_portal_site("nate", KW, raw)
+        self.assertEqual([s["url"] for s in ev["samples"]], ["https://news.nate.com/a"])
+        self.assertIn("검색량 아님", ev["basis"])
+        self.assertFalse(ev["native_api"])
+        self.assertEqual(ev["connection"], "alternative")
+        self.assertEqual(ev["metrics"], [{"label": "이번에 가져온 문서", "value": 1}])
+
+    def test_portal_site_bare_domain_and_empty(self):
+        ev = P.parse_portal_site("zum", KW, {"documents": [{"url": "https://zum.com/x", "title": "x"}, {"url": "https://notzum.com/y", "title": "y"}]})
+        self.assertEqual([s["url"] for s in ev["samples"]], ["https://zum.com/x"])
+        self.assertEqual(ev["basis"], "줌 콘텐츠 · 다음 웹 검색 인덱스의 site:zum.com 결과 · 자체 검색 API · 검색량 아님")
+        self.assertEqual(P.parse_portal_site("zum", KW, {"documents": []})["status"], "empty")
+
+    def test_recent_evidence_sorted_missing_dates_last(self):
+        raw = {"web_recent": {"documents": [{"url": "https://a.kr", "title": "a", "datetime": "2026-11-01T00:00:00+09:00"},
+                                             {"url": "https://b.kr", "title": "b"},
+                                             {"url": "https://c.kr", "title": "c", "datetime": "2026-11-15T00:00:00+09:00"}]}}
+        self.assertEqual([i["url"] for i in P.recent_items("daum", raw)], ["https://c.kr", "https://a.kr", "https://b.kr"])
+
+    def test_recent_items_odd_dates_and_youtube(self):
+        raw = {"web_recent": {"documents": [{"url": "https://a.kr", "title": "a", "datetime": "어제"},
+                                             {"url": "ftp://x.kr", "title": "x", "datetime": "2026-11-20T00:00:00+09:00"},
+                                             {"url": "https://c.kr", "title": "c", "datetime": "2026-11-15T00:00:00+09:00"},
+                                             {"url": "https://d.kr", "title": "d", "datetime": None}]}}
+        self.assertEqual([i["url"] for i in P.recent_items("daum", raw)], ["https://c.kr", "https://a.kr", "https://d.kr"])
+        self.assertEqual(P.recent_items("daum", {"web_recent": {"_error": "HTTP 500"}}), [])
+        yt = P.recent_items("youtube", {"recent": fixture("youtube").raw["search"]})
+        self.assertTrue(yt and all("youtube.com/watch?v=" in i["url"] for i in yt))
+        self.assertEqual([i["published"] for i in yt], sorted((i["published"] for i in yt), reverse=True))
+        self.assertEqual(set(yt[0]), {"title", "url", "published"})
+
     def test_derived_detail_keywords_from_root(self):
         ev = P.parse_naver(KW, fixture("naver").raw)
         detail, related = detail_and_related(KW, ev)
@@ -308,7 +371,7 @@ class ReportTests(unittest.TestCase):
     def test_full_report_shape_and_order(self):
         plans = make_plan(parse_only("all"), ALL_KEYS, clamp_counts({}), 0, 2)
         r = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
-        self.assertEqual([p["platform"] for p in r["platforms"]], ["naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum"])
+        self.assertEqual([p["platform"] for p in r["platforms"]], ["naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum", "nate", "zum"])
         ig = next(p for p in r["platforms"] if p["platform"] == "instagram")
         self.assertEqual(ig["strategy"]["hashtags"][0], "#에어팟프로3")
         self.assertLessEqual(len(ig["strategy"]["hashtags"]), 5)
@@ -317,6 +380,40 @@ class ReportTests(unittest.TestCase):
         self.assertIsNotNone(r["summary"]["shopping"])
         self.assertIsNotNone(r["summary"]["shortform"])
         self.assertIn("(추론)", r["summary"]["headline"])
+
+    def test_nate_zum_platforms_have_evidence_only(self):
+        r = full_report()
+        by = {p["platform"]: p for p in r["platforms"]}
+        for site, url in (("nate", "https://news.nate.com/view/20261116n00001"), ("zum", "https://news.zum.com/articles/1000001")):
+            self.assertEqual(by[site]["strategy"], {})
+            self.assertEqual(by[site]["status"], "ok")
+            self.assertIn(url, [s["url"] for s in by[site]["evidence"]["samples"]])
+            self.assertFalse(any("evil" in s["url"] or "x.com" in s["url"] for s in by[site]["evidence"]["samples"]))
+        self.assertIn("네이트 · 줌은 다음 인덱스로 찾은 문서예요 — 자체 검색량이 아니에요", r["rules"])
+
+    def test_recent_evidence_in_report(self):
+        r = full_report()
+        self.assertEqual([e["source"] for e in r["recent_evidence"]], ["daum_web", "youtube"])
+        self.assertTrue(all(e["order"] == "date_descending" for e in r["recent_evidence"]))
+        daum = r["recent_evidence"][0]["items"]
+        self.assertEqual(daum[-1]["url"], "https://blog.example.kr/airpods-pro3-review", "날짜 없는 것은 끝")
+        f = all_fetched()
+        f["youtube"] = Fetched("youtube", False, error="HTTP 403")
+        self.assertEqual([e["source"] for e in full_report(f)["recent_evidence"]], ["daum_web"])
+
+    def test_volumes_never_summed(self):
+        r = full_report()
+        self.assertEqual([v["portal"] for v in r["volumes"]], ["naver", "google", "bing"])
+        self.assertFalse(any("total" in v or "sum" in v for v in r["volumes"]))
+        self.assertEqual(r["volumes"][2]["country"], "US")
+        nv = r["volumes"][0]
+        self.assertEqual((nv["country"], nv["language"], nv["period"]), ("KR", "ko", "최근 한 달"))
+        self.assertGreater(nv["mobile"], 0)
+        self.assertEqual(r["volumes"][1]["status"], "skipped", "고르지 않음")
+        keys = {**ALL_KEYS, "google": True, "bing": True}
+        plans = make_plan(parse_only("all,google,bing"), keys, clamp_counts({}), 0, 2)
+        r2 = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
+        self.assertEqual([v["status"] for v in r2["volumes"][1:]], ["not_implemented", "not_implemented"])
 
     def test_one_failure_keeps_others(self):
         f = all_fetched()

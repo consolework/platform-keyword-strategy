@@ -15,7 +15,26 @@ PARSERS = {
     "threads": P.parse_threads,
     "tiktok": P.parse_tiktok,
     "coupang": P.parse_coupang,
+    "nate": lambda kw, raw: P.parse_portal_site("nate", kw, raw),
+    "zum": lambda kw, raw: P.parse_portal_site("zum", kw, raw),
 }
+NO_STRATEGY = ("nate", "zum")  # 다음 인덱스 대체 연결 — 근거만 보여 주고 공략은 내지 않는다
+RECENT_SOURCES = (("daum", "daum_web"), ("youtube", "youtube"))
+STAGE2_VOLUMES = (("google", "KR", "ko"), ("bing", "US", "en"))
+
+
+def _metric(ev: dict, label: str) -> Any:
+    return next((m["value"] for m in ev.get("metrics") or [] if m["label"] == label), None)
+
+
+def volumes(naver: dict, by_plan: dict[str, SourcePlan]) -> list[dict]:
+    """포털별 검색량 표. 나라 · 언어 · 기간이 다르면 더하지 않는다 — 합계 칸 없음."""
+    rows = [{"portal": "naver", "country": "KR", "language": "ko", "period": "최근 한 달", "status": naver["status"],
+             "pc": _metric(naver, "PC 월 검색"), "mobile": _metric(naver, "모바일 월 검색"), "competition": _metric(naver, "광고 경쟁")}]
+    for portal, country, lang in STAGE2_VOLUMES:
+        p = by_plan.get(portal)
+        rows.append({"portal": portal, "country": country, "language": lang, "status": (p.reason or "not_implemented") if p else "skipped"})
+    return rows
 
 
 def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any], fetched_at: datetime, counts: dict[str, int] | None = None) -> dict[str, Any]:
@@ -59,13 +78,25 @@ def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any],
     platforms = []
     for p in ORDER:
         ev = evs[p]
-        platforms.append({"platform": p, "status": ev["status"], "strategy": platform_strategy(keyword, ev, naver), "evidence": ev})
+        strat = {} if p in NO_STRATEGY else platform_strategy(keyword, ev, naver)
+        platforms.append({"platform": p, "status": ev["status"], "strategy": strat, "evidence": ev})
+    recent_evidence = []
+    for src, name in RECENT_SOURCES:
+        p, f = by_plan.get(src), fetched.get(src)
+        if p is None or not p.call or f is None or not f.ok:
+            continue
+        body = f.raw.get("web_recent" if src == "daum" else "recent")
+        if not isinstance(body, dict) or "_error" in body:
+            continue  # 부르지 않았거나 실패 → 항목 없음
+        recent_evidence.append({"source": name, "order": "date_descending", "items": P.recent_items(src, f.raw)})
     cost = round(sum(getattr(f, "usd", 0.0) for f in fetched.values()), 4)
     return {
         "keyword": keyword,
         "fetched_at": fetched_at.isoformat(timespec="seconds"),
         "summary": {"headline": headline(keyword, shop, short), "shopping": shop, "shortform": short},
         "platforms": platforms,
+        "recent_evidence": recent_evidence,
+        "volumes": volumes(evs["naver"], by_plan),
         "cost_usd": cost,
         "errors": errors,
         "rules": [
@@ -74,6 +105,7 @@ def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any],
             "문서 수 · 게시물 수는 검색 횟수가 아니에요",
             "외부 수집 서비스 값은 근거 칸에 그렇게 적었어요",
             "날짜는 글이 올라온 날(발행일)이에요",
+            "네이트 · 줌은 다음 인덱스로 찾은 문서예요 — 자체 검색량이 아니에요",
         ],
     }
 

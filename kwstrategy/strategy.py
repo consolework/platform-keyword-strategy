@@ -6,7 +6,7 @@ from typing import Any
 from .parse import log_score, squash
 from .plan import is_model_name
 
-ORDER = ("naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum")
+ORDER = ("naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum", "nate", "zum")
 HASHTAG_COUNT = {"instagram": 5, "threads": 3, "tiktok": 5, "youtube": 3}
 
 
