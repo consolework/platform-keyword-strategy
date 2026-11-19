@@ -191,6 +191,20 @@ class ParseTests(unittest.TestCase):
         detail, _ = detail_and_related(KW, naver)
         self.assertEqual(detail, [f"{KW} 한쪽분실", f"{KW} 중고"])
 
+    def test_no_borrowed_tails_for_plain_keyword(self):
+        naver = {"related": [{"keyword": "캠핑카"}, {"keyword": "캠핑카렌트"}, {"keyword": "캠핑의자추천"}]}
+        detail, related = detail_and_related("캠핑의자", naver)
+        self.assertEqual(detail, ["캠핑의자추천"])
+        self.assertIn("캠핑카", related)
+
+    def test_is_model_name(self):
+        from kwstrategy.plan import is_model_name
+
+        self.assertTrue(is_model_name("에어팟프로3"))
+        self.assertTrue(is_model_name("갤럭시 3세대"))
+        self.assertFalse(is_model_name("캠핑의자"))
+        self.assertFalse(is_model_name("파크골프"))
+
 
 class ReportTests(unittest.TestCase):
     def test_full_report_shape_and_order(self):

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from .parse import log_score, squash
+from .plan import is_model_name
 
 ORDER = ("naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum")
 HASHTAG_COUNT = {"instagram": 5, "threads": 3, "tiktok": 5, "youtube": 3}
@@ -27,8 +28,10 @@ def derive_suffix(me: str, other: str) -> str:
 
 
 def detail_and_related(keyword: str, naver: dict | None, n: int = 6) -> tuple[list[str], list[str]]:
-    """네이버 연관어 → 세부(키워드를 품은 말, 없으면 같은 뿌리 연관어의 꼬리를 붙인 말) / 연관(그 밖). 검색량 큰 순."""
+    """네이버 연관어 → 세부(키워드를 품은 말, 새 모델명이면 같은 뿌리 연관어의 꼬리를 붙인 말도) / 연관(그 밖). 검색량 큰 순.
+    꼬리 빌리기는 새 모델명일 때만 (캠핑의자 + 캠핑카 → '캠핑의자 카' 같은 엉뚱한 말 방지)."""
     me = squash(keyword)
+    borrow = is_model_name(keyword)
     detail, related, derived = [], [], []
     for r in (naver or {}).get("related") or []:
         k = r.get("keyword") or ""
@@ -37,7 +40,7 @@ def detail_and_related(keyword: str, naver: dict | None, n: int = 6) -> tuple[li
             detail.append(k)
         else:
             related.append(k)
-            tail = derive_suffix(me, sk)
+            tail = derive_suffix(me, sk) if borrow else ""
             if tail and len(sk) == len(k.replace(" ", "")):
                 derived.append(f"{keyword} {k.replace(' ', '')[-len(tail):]}")
     for d in derived:

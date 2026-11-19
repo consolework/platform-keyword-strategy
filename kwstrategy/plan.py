@@ -1,6 +1,7 @@
 """조회 계획 · 예상 비용 (순수 함수)."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from .config import ALL_SOURCES, DEFAULT_COUNT, FREE_SOURCES, MAX_COUNT, PAID_PLATFORMS, START_USD, UNIT_USD
@@ -23,13 +24,21 @@ def normalize_keyword(raw: str) -> str:
     return kw
 
 
+_MODEL_TAIL = re.compile(r"(\d+세대|\d+)$")
+
+
+def is_model_name(kw: str) -> bool:
+    """새 모델명인가 (끝이 숫자 · 세대). 예: 에어팟프로3, 갤럭시 3세대 → True / 캠핑의자 → False"""
+    return bool(_MODEL_TAIL.search((kw or "").replace(" ", "")))
+
+
 def naver_hints(kw: str) -> list[str]:
     """네이버 연관어 힌트. 새 모델명(끝이 숫자 · 세대)은 연관어를 거의 안 주므로 뿌리말도 같이 넣는다.
     예: 에어팟프로3 → [에어팟프로3, 에어팟프로]"""
-    import re
-
     hint = kw.replace(" ", "")
-    base = re.sub(r"(\d+세대|\d+)$", "", hint)
+    if not is_model_name(hint):
+        return [hint]
+    base = _MODEL_TAIL.sub("", hint)
     return [hint, base] if base and base != hint and len(base) >= 2 else [hint]
 
 
