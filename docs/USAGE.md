@@ -37,7 +37,7 @@ chmod 600 .env          # 나만 읽게
 | `NAVER_OPENAPI_CLIENT_ID` · `_SECRET` | 네이버 데이터랩: 검색 추이, 쇼핑인사이트 분야 | 무료 | developers.naver.com → 애플리케이션 등록 → 데이터랩(검색어 트렌드 · 쇼핑인사이트) |
 | `KAKAO_REST_API_KEY` | 다음 웹·영상·블로그·카페 문서 수와 최신 글 | 무료 | developers.kakao.com → 내 애플리케이션 → REST API 키 |
 | `YOUTUBE_API_KEY` | 유튜브 영상 조회수, 태그, 제목 | 무료 (하루 할당량) | console.cloud.google.com → YouTube Data API v3 → 사용자 인증 정보 |
-| `APIFY_TOKEN` | 인스타 · 스레드 · 틱톡 · 쿠팡 수집 | **유료** (아래 4단계) | apify.com → Settings → API & Integrations |
+| `APIFY_TOKEN` | 인스타 · 스레드 · 틱톡 · 쿠팡 수집, 구글 검색량 · 트렌드 | **유료** (아래 4단계) | apify.com → Settings → API & Integrations |
 | `GEMINI_API_KEY` | 플랫폼별 첫 줄 · 팁 문장 (`--ai`) | 1센트 미만 | aistudio.google.com → API 키 |
 
 - 키가 없는 소스는 결과에 `no_key`로 표시되고 건너뛴다. 오류로 멈추지 않는다.
@@ -57,7 +57,10 @@ python3 -m kwstrategy "에어팟프로3" --only all --dry-run
 # ③ 유료 플랫폼은 고른 것만, 개수까지 정해서
 python3 -m kwstrategy "에어팟프로3" --only free,threads,instagram --threads 5 --instagram 10 --out out/a.json
 
-# ④ 플랫폼별 첫 줄 · 팁 문장까지 (Gemini)
+# ④ 구글 월 검색량 · 트렌드 (유료, 약 0.023달러) — 광고 계정 없이
+python3 -m kwstrategy "에어팟프로3" --only free,google_volume,google_trend --out out/a.json
+
+# ⑤ 플랫폼별 첫 줄 · 팁 문장까지 (Gemini)
 python3 -m kwstrategy "에어팟프로3" --only free,instagram --ai --out out/a.json
 ```
 
@@ -68,12 +71,14 @@ python3 -m kwstrategy "에어팟프로3" --only free,instagram --ai --out out/a.
 | `naver` `datalab` `daum` `youtube` | 무료 소스 (키 필요) | 0원 |
 | `nate` `zum` | 네이트 · 줌 글 (카카오 키로 찾음) | 0원 |
 | `google` | 구글 자동완성 추천어 (키 없음, **검색량 아님**) | 0원 |
-| `bing` | 2단계 — 아직 안 부름 | - |
+| `google_volume` | 구글 월 검색량 · 경쟁 · 클릭 단가 (키워드 플래너 값, 광고 계정 없이) | 말 1개 약 0.011달러 (새 모델명은 뿌리말까지 2개 → 약 0.021달러) |
+| `google_trend` | 구글 트렌드 상대 관심도 0~100 · 함께 찾는 말 | 약 0.0016달러 |
+| `bing` | 2단계 — 아직 안 부름 (한국 숫자 없음) | - |
 | `threads` | 스레드 글 5개 | 약 0.04달러 |
 | `instagram` | 인스타 해시태그 글 10개 | 약 0.023달러 |
 | `tiktok` | 틱톡 영상 10개 | 약 0.02달러 |
 | `coupang` | 쿠팡 상품 5개 | 약 0.035달러 |
-| `free` / `all` | 무료 전부 / 전부 (bing 빼고) | `all`은 약 0.12달러 |
+| `free` / `all` | 무료 전부 / 전부 (bing 빼고, 구글 검색량 · 트렌드 포함) | `all`은 약 0.14달러 |
 
 - 실행할 때마다 먼저 예상 비용을 화면에 보여 준다.
 - **같은 날 같은 조회는 저장본을 다시 쓴다.** 이때 호출은 0번, 비용은 0원이다. 새로 받으려면 `--no-cache`를 붙인다.
@@ -94,11 +99,24 @@ python3 -m kwstrategy "에어팟프로3" --only free,instagram --ai --out out/a.
 | `…strategy.product_title_words` | (쿠팡) 상품명에 자주 나오는 말 |
 | `…strategy.compare_with` | (구글) `키워드 vs ○○`로 함께 찾는 비교 대상 — 비교 글 · 영상 주제 |
 | `intent` | 검색 의도(기능 · 정보 · 비교 · 구매 · 문제해결 · 최신이슈). 규칙으로 나눈 **추론**이고 근거 URL · 날짜가 붙는다 |
-| `volumes` | 검색량 표. 네이버만 실제 숫자이고, 구글 · 빙은 2단계(`not_implemented`) |
+| `volumes` | 검색량 표. 줄마다 나라 · 언어 · 기간이 달라 **더하지 않는다** (합계 칸 없음). 아래 표 |
 | `platforms[].evidence` | 근거: 숫자(`metrics`), 원문 링크와 발행일(`samples`), 같이 쓰인 태그 |
 | `summary` | 쇼핑 관점 · 숏폼 관점 점수와 한 줄 판단. **(추론)**으로 표시된다 |
 | `ai` | (`--ai`일 때) 플랫폼별 `first_line`과 `tips`, `ai.intent`(한 줄 결론 · 콘텐츠 주제). 해시태그 · 숫자 · URL은 자료에 있는 것만 통과하고, 과장어와 영어 문장은 걸러진다 |
 | `cost_usd` · `errors` · `cached` | 이번 비용, 실패한 소스, 저장본 여부 |
+
+`volumes`의 줄:
+
+| 줄 | 숫자 | 기간 | 언제 채워지나 |
+|---|---|---|---|
+| `naver` | `pc` · `mobile` 월 검색, `competition` | 최근 한 달 | `naver`를 부르면 늘 |
+| `google` | `monthly_avg`(월 검색), `competition`, `cpc_usd`(달러), `keywords[]`(말마다 · 달마다 `monthly`) | 최근 12개월 평균 | `google_volume`을 골랐을 때만. 고르지 않으면 `skipped`와 안내(`note`) |
+| `google.trend` | `average` · `latest` · `peak_date`(0~100 **상대값**, 검색 횟수 아님), `rising` · `top` 함께 찾는 말, `url` | 최근 12개월 | `google_trend`를 골랐을 때만 |
+| `bing` | 없음 | - | 2단계(`not_implemented`). 마이크로소프트는 한국 · 한국어 검색량을 내주지 않는다 |
+
+- 구글 숫자는 광고 키워드 플래너 값을 Apify 수집기(`aitorsm~keyword-volume`)로 받은 것이다. `basis` 칸에 그렇게 적힌다. 띄어쓰기만 다른 말은 구글이 한 숫자로 묶는다(`google_keyword`).
+- 숫자가 없으면 `null`로 둔다. 만들어 넣지 않는다. 받은 숫자가 하나도 없으면 줄 상태가 `empty`다.
+- 광고 계정을 직접 연결하는 길(`GOOGLE_ADS_*` · `BING_ADS_*`)은 계정이 생기면 쓰는 2단계로 남아 있다.
 
 ## 6. HTTP 서버로 쓰기
 
