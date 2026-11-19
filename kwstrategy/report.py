@@ -1,10 +1,11 @@
 """계획 + 받은 응답 → 최종 결과 JSON (순수)."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from . import parse as P
+from .intent import classify
 from .plan import SourcePlan
 from .strategy import ORDER, headline, platform_strategy, shopping_score, shortform_score
 
@@ -20,11 +21,23 @@ PARSERS = {
 }
 NO_STRATEGY = ("nate", "zum")  # 다음 인덱스 대체 연결 — 근거만 보여 주고 공략은 내지 않는다
 RECENT_SOURCES = (("daum", "daum_web"), ("youtube", "youtube"))
+# 의도 분류에 넣는 문서 제목의 출처. 네이버 오픈API(블로그 · 뉴스) 결과는 약관상 넣지 않는다 — 여기 없는 이름은 안 들어간다.
+INTENT_SAMPLE_SOURCES = ("daum", "youtube", "nate", "zum", "instagram", "threads", "tiktok", "coupang")
 STAGE2_VOLUMES = (("google", "KR", "ko"), ("bing", "US", "en"))
 
 
 def _metric(ev: dict, label: str) -> Any:
     return next((m["value"] for m in ev.get("metrics") or [] if m["label"] == label), None)
+
+
+def intent_samples(evs: dict[str, dict]) -> list[dict]:
+    """근거 문서마다 source 를 붙인다 (다음은 종류까지: daum_web · daum_blog …)."""
+    out = []
+    for src in INTENT_SAMPLE_SOURCES:
+        for smp in (evs.get(src) or {}).get("samples") or []:
+            name = f"daum_{smp['kind']}" if src == "daum" and smp.get("kind") else src
+            out.append({"title": smp.get("title") or "", "url": smp.get("url") or "", "published": smp.get("published") or "", "source": name})
+    return out
 
 
 def volumes(naver: dict, by_plan: dict[str, SourcePlan]) -> list[dict]:
@@ -37,8 +50,10 @@ def volumes(naver: dict, by_plan: dict[str, SourcePlan]) -> list[dict]:
     return rows
 
 
-def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any], fetched_at: datetime, counts: dict[str, int] | None = None) -> dict[str, Any]:
-    """fetched: source → Fetched (ok, raw, usd, error). plans 순서와 상관없이 ORDER 로 낸다."""
+def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any], fetched_at: datetime, counts: dict[str, int] | None = None,
+                 today: date | None = None) -> dict[str, Any]:
+    """fetched: source → Fetched (ok, raw, usd, error). plans 순서와 상관없이 ORDER 로 낸다.
+    today: 의도의 '최근 14일' 기준일 (없으면 fetched_at 날짜)."""
     by_plan = {p.source: p for p in plans}
     evs: dict[str, dict] = {}
     errors = []
@@ -95,6 +110,7 @@ def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any],
         "fetched_at": fetched_at.isoformat(timespec="seconds"),
         "summary": {"headline": headline(keyword, shop, short), "shopping": shop, "shortform": short},
         "platforms": platforms,
+        "intent": classify(keyword, naver, intent_samples(evs), recent_evidence, today or fetched_at.date()),
         "recent_evidence": recent_evidence,
         "volumes": volumes(evs["naver"], by_plan),
         "cost_usd": cost,

@@ -69,6 +69,25 @@ class IntentTest(unittest.TestCase):
         self.assertEqual(r["primary"], "최신이슈")
         self.assertEqual({e["source"] for e in r["evidence"]}, {"youtube"})
 
+    def test_report_has_intent(self):
+        from datetime import datetime
+
+        from kwstrategy.plan import clamp_counts, make_plan, parse_only
+        from kwstrategy.report import build_report
+        from tests.test_offline import ALL_KEYS, KW, all_fetched
+
+        plans = make_plan(parse_only("all"), ALL_KEYS, clamp_counts({}), 0, 2)
+        r = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
+        self.assertIn(r["intent"]["primary"], (None, "기능", "정보", "비교", "구매", "문제해결", "최신이슈"))
+        self.assertTrue(all(e["url"].startswith(("http://", "https://")) for e in r["intent"]["evidence"]))
+        self.assertTrue(r["intent"]["basis"].startswith("추론"))
+        allowed = ("daum_", "youtube", "nate", "zum", "instagram", "threads", "tiktok", "coupang")
+        self.assertTrue(all(e["source"].startswith(allowed) for e in r["intent"]["evidence"]), r["intent"]["evidence"])
+        self.assertTrue(r["intent"]["evidence"], "fixture 제목에 단서가 있다")
+        # today 를 주면 그날 기준으로 최신이슈를 센다 (먼 미래면 14일 창 밖)
+        far = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}), today=date(2027, 6, 1))
+        self.assertEqual(far["intent"]["scores"]["최신이슈"], 0.0)
+
     def test_cues_cover_all_intents(self):
         self.assertEqual(INTENTS, ("기능", "정보", "비교", "구매", "문제해결", "최신이슈"))
         for name in INTENTS:
