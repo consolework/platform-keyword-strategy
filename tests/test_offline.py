@@ -91,10 +91,43 @@ class PlanTests(unittest.TestCase):
             normalize_keyword("가" * 41)
 
     def test_default_is_free_only(self):
-        self.assertEqual(parse_only(None), {"naver", "datalab", "daum", "youtube"})
-        self.assertEqual(parse_only("free,threads,insta"), {"naver", "datalab", "daum", "youtube", "threads", "instagram"})
+        free = {"naver", "datalab", "daum", "youtube", "nate", "zum"}
+        self.assertEqual(parse_only(None), free)
+        self.assertEqual(parse_only("free,threads,insta"), free | {"threads", "instagram"})
         with self.assertRaises(ValueError):
             parse_only("facebook")
+
+    def test_stage2_sources_marked_not_implemented(self):
+        keys = {**ALL_KEYS, "nate": True, "zum": True, "google": True, "bing": True}
+        plans = {p.source: p for p in make_plan(parse_only("free,google,bing"), keys, clamp_counts({}), 0, 2)}
+        self.assertEqual((plans["google"].call, plans["google"].reason), (False, "not_implemented"))
+        self.assertEqual((plans["bing"].call, plans["bing"].reason), (False, "not_implemented"))
+        self.assertNotIn("google", parse_only("all"))
+
+    def test_youtube_daily_cap(self):
+        keys = {**ALL_KEYS, "nate": True, "zum": True}
+        plans = {p.source: p for p in make_plan(parse_only(None), keys, clamp_counts({}), 0, 2, youtube_left=0)}
+        self.assertEqual(plans["youtube"].reason, "capped")
+        self.assertTrue(plans["nate"].call)
+
+    def test_naver_ad_alias_keys(self):
+        cfg = Config(env={"NAVER_AD_API_KEY": "a" * 8, "NAVER_AD_SECRET_KEY": "b" * 8, "NAVER_AD_CUSTOMER_ID": "c" * 8})
+        self.assertTrue(cfg.key_state()["naver"])
+        self.assertEqual(cfg.key("NAVER_SEARCHAD_SECRET_KEY"), "b" * 8)
+        self.assertIn("b" * 8, cfg.secrets())
+
+    def test_youtube_cap_config_and_store_count(self):
+        self.assertEqual(Config(env={}).youtube_cap, 40)
+        self.assertEqual(Config(env={"DAILY_YOUTUBE_CAP": "3"}).youtube_cap, 3)
+        with tempfile.TemporaryDirectory() as t:
+            from kwstrategy.store import Store
+
+            st = Store(Path(t))
+            d = date(2026, 11, 19)
+            self.assertEqual(st.youtube_calls(d), 0)
+            self.assertEqual(st.add_youtube_call(d), 1)
+            self.assertEqual(st.youtube_calls(d), 1)
+            self.assertTrue((Path(t) / "youtube_calls.json").exists())
 
     def test_unpicked_paid_platforms_are_skipped_and_free(self):
         plans = make_plan(parse_only("free,threads"), ALL_KEYS, clamp_counts({}), 0.0, 2.0)
@@ -264,6 +297,19 @@ class CliTests(unittest.TestCase):
         _, out, err = run_cli([KW, "--only", "free,threads"], self.cfg, http)
         self.assertEqual(len(http.calls), n, "두 번째는 호출 0")
         self.assertTrue(json.loads(out)["cached"])
+
+    def test_youtube_calls_counted_and_capped(self):
+        from kwstrategy.store import Store
+
+        day = date(2026, 11, 19)
+        self.cfg.env["DAILY_YOUTUBE_CAP"] = "1"
+        http = FakeHttp()
+        run_cli([KW], self.cfg, http, day)
+        run_cli([KW], self.cfg, http, day)  # 저장본 → 세지 않음
+        self.assertEqual(Store(self.tmp).youtube_calls(day), 1)
+        http = FakeHttp()
+        run_cli(["다른키워드", "--no-cache"], self.cfg, http, day)
+        self.assertFalse(any("youtube" in u for u in http.calls), "하루 상한 다 씀 → 유튜브 안 부름")
 
     def test_spend_recorded_and_cap_respected(self):
         from kwstrategy.store import Store

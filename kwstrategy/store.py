@@ -64,6 +64,18 @@ class Store:
         p.write_text(json.dumps(d, indent=1))
         return d[day.isoformat()]
 
+    # ---- 유튜브 조회 수 (하루 상한)
+    def youtube_calls(self, day: date) -> int:
+        p = self.root / "youtube_calls.json"
+        return int(json.loads(p.read_text()).get(day.isoformat(), 0)) if p.exists() else 0
+
+    def add_youtube_call(self, day: date) -> int:
+        p = self.root / "youtube_calls.json"
+        d = json.loads(p.read_text()) if p.exists() else {}
+        d[day.isoformat()] = int(d.get(day.isoformat(), 0)) + 1
+        p.write_text(json.dumps(d, indent=1))
+        return d[day.isoformat()]
+
     def add_spent(self, day: date, usd: float) -> float:
         p = self._ledger()
         d = json.loads(p.read_text()) if p.exists() else {}

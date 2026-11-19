@@ -204,6 +204,8 @@ def fetch_all(http: Http, cfg: Config, kw: str, plans: list[SourcePlan], shop_ca
             jobs[p.source] = lambda p=p: fetch_daum(http, cfg, kw, p)
         elif p.source == "youtube":
             jobs[p.source] = lambda p=p: fetch_youtube(http, cfg, kw, p)
+        elif p.source in ("nate", "zum", "google", "bing"):
+            continue  # Task 4에서 연결
         else:
             jobs[p.source] = lambda p=p: fetch_apify(http, cfg, kw, p, estimate_usd(p.source, p.count))
 

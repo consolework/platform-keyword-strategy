@@ -4,14 +4,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .config import ALL_SOURCES, DEFAULT_COUNT, FREE_SOURCES, MAX_COUNT, PAID_PLATFORMS, START_USD, UNIT_USD
+from .config import ALL_SOURCES, DEFAULT_COUNT, FREE_SOURCES, MAX_COUNT, PAID_PLATFORMS, STAGE2_SOURCES, START_USD, UNIT_USD
 
 
 @dataclass(frozen=True)
 class SourcePlan:
     source: str
     call: bool
-    reason: str = ""  # call=False 일 때: skipped | no_key | capped
+    reason: str = ""  # call=False 일 때: skipped | no_key | capped | not_implemented
     count: int = 0
 
 
@@ -43,7 +43,7 @@ def naver_hints(kw: str) -> list[str]:
 
 
 def parse_only(only: str | None) -> set[str]:
-    """--only 값 → 부를 소스 집합. 비면 무료 소스만."""
+    """--only 값 → 부를 소스 집합. 비면 무료 소스만. 2단계(google · bing)는 free · all 에 안 들고 이름으로 고를 때만."""
     if not only:
         return set(FREE_SOURCES)
     picked = {s.strip().lower() for s in only.split(",") if s.strip()}
@@ -54,7 +54,7 @@ def parse_only(only: str | None) -> set[str]:
         if s == "*free":
             out |= set(FREE_SOURCES)
         elif s == "*all":
-            out |= set(ALL_SOURCES)
+            out |= set(ALL_SOURCES) - set(STAGE2_SOURCES)
         elif s in ALL_SOURCES:
             out.add(s)
         else:
@@ -72,13 +72,19 @@ def estimate_usd(source: str, count: int) -> float:
     return round(START_USD[source] + UNIT_USD[source] * count, 4)
 
 
-def make_plan(selected: set[str], keys: dict[str, bool], counts: dict[str, int], spent_today: float, daily_cap: float) -> list[SourcePlan]:
-    """고른 것만 부른다. 유료는 오늘 쓴 돈 + 예상이 하루 상한을 넘으면 capped."""
+def make_plan(
+    selected: set[str], keys: dict[str, bool], counts: dict[str, int], spent_today: float, daily_cap: float, youtube_left: int = 1_000_000
+) -> list[SourcePlan]:
+    """고른 것만 부른다. 유료는 오늘 쓴 돈 + 예상이 하루 상한을 넘으면 capped.
+    google · bing 은 고르면 항상 not_implemented (2단계). youtube 는 오늘 남은 조회 수가 0 이하면 capped."""
     plans: list[SourcePlan] = []
     budget = daily_cap - spent_today
     for s in ALL_SOURCES:
         if s not in selected:
             plans.append(SourcePlan(s, False, "skipped"))
+            continue
+        if s in STAGE2_SOURCES:
+            plans.append(SourcePlan(s, False, "not_implemented"))
             continue
         if not keys.get(s):
             plans.append(SourcePlan(s, False, "no_key"))
@@ -90,6 +96,8 @@ def make_plan(selected: set[str], keys: dict[str, bool], counts: dict[str, int],
                 continue
             budget -= est
             plans.append(SourcePlan(s, True, "", counts[s]))
+        elif s == "youtube" and youtube_left <= 0:
+            plans.append(SourcePlan(s, False, "capped"))
         else:
             plans.append(SourcePlan(s, True))
     return plans
