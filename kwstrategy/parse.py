@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import re
+import urllib.parse
 from collections import Counter
 from typing import Any
 
@@ -176,24 +177,134 @@ def parse_datalab(raw: dict) -> dict:
 # ---------------------------------------------------------------- 다음
 
 
+DAUM_LABELS = {"web": "웹문서 수", "vclip": "동영상 수", "image": "이미지 수", "blog": "블로그 글 수", "book": "책 수", "cafe": "카페 글 수"}
+ISO_DAY_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _http_url(url: Any) -> bool:
+    return isinstance(url, str) and url.lower().startswith(("http://", "https://"))
+
+
+def _daum_title(d: dict, url: str) -> str:
+    return strip_html(d.get("title") or d.get("display_sitename") or "")[:80] or url
+
+
 def parse_daum(keyword: str, raw: dict) -> dict:
+    """6종 문서 수 + 종류마다 문서 최대 5개. 실패한 칸({"_error"})은 숫자 · 문서 모두 빠진다. web_recent 는 recent_items 몫."""
     ev = evidence("daum", "ok", "다음 문서 수 · 검색 횟수 아님 · 카카오 공식")
-    labels = {"web": "웹문서 수", "vclip": "동영상 수", "blog": "블로그 글 수", "cafe": "카페 글 수"}
     total_any = False
-    for kind, label in labels.items():
+    for kind, label in DAUM_LABELS.items():
         body = raw.get(kind) or {}
-        n = (body.get("meta") or {}).get("total_count") if isinstance(body, dict) else None
+        if not isinstance(body, dict) or "_error" in body:
+            continue
+        n = (body.get("meta") or {}).get("total_count")
         if n is not None:
             total_any = True
             ev["metrics"].append(metric(label, n))
-    for kind in ("web", "vclip"):
-        for d in ((raw.get(kind) or {}).get("documents") or [])[:5]:
-            url = d.get("url", "")
-            if url.startswith(("http://", "https://")):
-                ev["samples"].append({"title": strip_html(d.get("title", ""))[:80] or url, "url": url, "published": _date(d.get("datetime")), "kind": kind})
+        for d in (body.get("documents") or [])[:5]:
+            url = d.get("url") or d.get("doc_url") or ""  # 이미지는 doc_url (그림이 실린 문서)
+            if _http_url(url):
+                ev["samples"].append({"title": _daum_title(d, url), "url": url, "published": _date(d.get("datetime")), "kind": kind})
     if not total_any:
         ev["status"] = "empty"
     return ev
+
+
+# ---------------------------------------------------------------- 네이트 · 줌 (다음 인덱스 대체 연결)
+
+PORTAL_NAMES = {"nate": ("네이트", "nate.com"), "zum": ("줌", "zum.com")}
+
+
+def _host_in(url: str, domain: str) -> bool:
+    try:
+        host = (urllib.parse.urlsplit(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
+    return host == domain or host.endswith("." + domain)
+
+
+def parse_portal_site(platform: str, keyword: str, raw: dict) -> dict:
+    """다음 웹 site:도메인 결과 중 호스트가 그 도메인(또는 하위 도메인)인 문서만. 자체 API · 검색량이 아니다."""
+    name, domain = PORTAL_NAMES[platform]
+    ev = evidence(platform, "ok", f"{name} 콘텐츠 · 다음 웹 검색 인덱스의 site:{domain} 결과 · 자체 검색 API · 검색량 아님",
+                  connection="alternative", native_api=False)
+    for d in (raw.get("documents") or []) if isinstance(raw, dict) else []:
+        url = d.get("url") or ""
+        if _http_url(url) and _host_in(url, domain):
+            ev["samples"].append({"title": strip_html(d.get("title", ""))[:80] or url, "url": url, "published": _date(d.get("datetime"))})
+    ev["metrics"].append(metric("이번에 가져온 문서", len(ev["samples"])))
+    if not ev["samples"]:
+        ev["status"] = "empty"
+    return ev
+
+
+# ---------------------------------------------------------------- 구글 자동완성
+
+GOOGLE_VOLUME_NOTE = "구글 검색량은 광고 키워드 플래너(2단계, GOOGLE_ADS_DEVELOPER_TOKEN 등 계정 필요) — 아직 안 불러요"
+
+
+def parse_google(keyword: str, raw: dict) -> dict:
+    """구글 자동완성 추천어 → related (처음 나온 순서 · 겹치면 한 번). 검색량 숫자는 없다 — 지어내지 않는다.
+    related 한 줄: {keyword, query(어느 말에서 나왔나), rank(그 말 안 순서, 1부터)}. 키워드 자신 · 넣은 말 그대로는 뺀다."""
+    ev = evidence("google", "ok", "구글 자동완성 추천어 · 한국 · 한국어 · 검색량 아님 (순서는 구글이 보여 준 순서) · 키 없는 공개 주소",
+                  suggestion_only=True, volume={"status": "not_implemented", "note": GOOGLE_VOLUME_NOTE})
+    me = squash(keyword)
+    seen: set[str] = set()
+    asked, failed = 0, 0
+    for row in (raw.get("queries") or []) if isinstance(raw, dict) else []:
+        if not isinstance(row, dict) or "_error" in row:
+            failed += 1
+            continue
+        asked += 1
+        q = squash(row.get("q", ""))
+        for i, s in enumerate(row.get("suggestions") or []):
+            k = " ".join(str(s).split())
+            sk = squash(k)
+            if not sk or sk == me or sk == q or sk in seen:  # 넣은 말을 그대로 돌려준 것은 뺀다
+                continue
+            seen.add(sk)
+            ev["related"].append({"keyword": k, "query": row.get("q", ""), "rank": i + 1})
+    ev["related"] = ev["related"][:40]
+    ev["metrics"] += [metric("추천어 수", len(ev["related"]), "겹친 말은 한 번만 · 검색 횟수 아님"), metric("부른 말 수", asked)]
+    if failed:
+        ev["metrics"].append(metric("실패한 말 수", failed))
+    if not ev["related"]:
+        ev["status"] = "empty"
+    return ev
+
+
+# ---------------------------------------------------------------- 최신순 자료
+
+
+def _sort_recent(items: list[dict]) -> list[dict]:
+    """발행일 내림차순. 날짜가 없거나 YYYY-MM-DD 모양이 아니면 끝으로 (그 안에서는 받은 순서)."""
+    dated = [i for i in items if ISO_DAY_RE.fullmatch(i["published"] or "")]
+    undated = [i for i in items if not ISO_DAY_RE.fullmatch(i["published"] or "")]
+    return sorted(dated, key=lambda i: i["published"], reverse=True) + undated
+
+
+def recent_items(source: str, raw: dict) -> list[dict]:
+    """daum web_recent / youtube recent → [{title, url, published}] (http/https 만, 발행일 내림차순)."""
+    out: list[dict] = []
+    if source == "daum":
+        body = raw.get("web_recent")
+        if not isinstance(body, dict) or "_error" in body:
+            return []
+        for d in body.get("documents") or []:
+            url = d.get("url") or ""
+            if _http_url(url):
+                out.append({"title": strip_html(d.get("title", ""))[:80] or url, "url": url, "published": _date(d.get("datetime"))})
+    elif source == "youtube":
+        body = raw.get("recent")
+        if not isinstance(body, dict) or "_error" in body:
+            return []
+        for it in body.get("items") or []:
+            vid = (it.get("id") or {}).get("videoId") if isinstance(it.get("id"), dict) else None
+            if not vid:
+                continue
+            sn = it.get("snippet") or {}
+            out.append({"title": strip_html(sn.get("title", ""))[:80], "url": f"https://www.youtube.com/watch?v={vid}", "published": _date(sn.get("publishedAt"))})
+    return _sort_recent(out)
 
 
 # ---------------------------------------------------------------- 유튜브

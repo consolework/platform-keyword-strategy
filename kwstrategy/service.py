@@ -43,10 +43,12 @@ class Estimate:
         for p in self.plans:
             if p.call and p.source in PAID_PLATFORMS:
                 out.append(f"{p.source}: 부름 · 예상 {estimate_usd(p.source, p.count):.3f}달러 ({p.count}개)")
+            elif p.call and p.source == "google":
+                out.append("google: 부름 · 무료 (자동완성, 키 없음 · 검색량은 아직 안 부름)")
             elif p.call:
                 out.append(f"{p.source}: 부름 · 무료")
             else:
-                out.append(f"{p.source}: " + {"skipped": "건너뜀 (0원)", "no_key": "키 없음", "capped": "하루 상한 때문에 안 부름"}[p.reason])
+                out.append(f"{p.source}: " + {"skipped": "건너뜀 (0원)", "no_key": "키 없음", "capped": "하루 상한 때문에 안 부름", "not_implemented": "아직 준비 중 (2단계, 계정 필요)"}[p.reason])
         return out
 
     def to_dict(self) -> dict[str, Any]:
@@ -69,7 +71,8 @@ def estimate(req: Request, cfg: Config, store: Store, today: date) -> Estimate:
     selected = parse_only(req.only)
     counts = clamp_counts({p: req.counts.get(p) for p in PAID_PLATFORMS})
     spent = store.spent(today)
-    plans = make_plan(selected, cfg.key_state(), counts, spent, cfg.daily_cap_usd)
+    youtube_left = cfg.youtube_cap - store.youtube_calls(today)
+    plans = make_plan(selected, cfg.key_state(), counts, spent, cfg.daily_cap_usd, youtube_left=youtube_left)
     return Estimate(kw, selected, counts, plans, plan_cost(plans), spent, cfg.daily_cap_usd)
 
 
@@ -89,11 +92,20 @@ def add_ai(report: dict, cfg: Config, http: Http, store: Store, today: date, ask
     return report
 
 
+def with_new_fields(report: dict[str, Any]) -> dict[str, Any]:
+    """예전 모양 저장본에도 새 칸이 있게: 없으면 intent=None, recent_evidence=[], volumes=[]."""
+    report.setdefault("intent", None)
+    report.setdefault("recent_evidence", [])
+    report.setdefault("volumes", [])
+    return report
+
+
 def lookup(req: Request, est: Estimate, cfg: Config, http: Http, store: Store, today: date, ask=None) -> dict[str, Any]:
     """조회 → 보고서. 같은 날 같은 조회는 저장본 (소스 호출 0)."""
     key = Store.cache_key(est.keyword, est.selected, est.counts)
     report = None if req.no_cache else store.load(today, key)
     if report:
+        with_new_fields(report)
         report["cached"] = True
         if req.ai and (req.ai_again or (report.get("ai") or {}).get("status") != "ok"):
             add_ai(report, cfg, http, store, today, ask)
@@ -101,6 +113,8 @@ def lookup(req: Request, est: Estimate, cfg: Config, http: Http, store: Store, t
             store.save(today, key, {**report, "cached": False})
         return report
     fetched = fetch_all(http, cfg, est.keyword, est.plans, req.shop_category)
+    if "youtube" in fetched:  # 저장본이 아니고 유튜브를 실제로 부름 → 하루 조회 수 +1
+        store.add_youtube_call(today)
     if req.save_raw:
         d = Path(req.save_raw)
         d.mkdir(parents=True, exist_ok=True)
@@ -108,7 +122,7 @@ def lookup(req: Request, est: Estimate, cfg: Config, http: Http, store: Store, t
             text = json.dumps({"ok": f.ok, "raw": f.raw, "usd": f.usd, "error": f.error}, ensure_ascii=False)
             assert_no_secrets(text, cfg.secrets())
             (d / f"{src}.json").write_text(text, encoding="utf-8")
-    report = build_report(est.keyword, est.plans, fetched, datetime.now(KST), est.counts)
+    report = with_new_fields(build_report(est.keyword, est.plans, fetched, datetime.now(KST), est.counts))
     report["cached"] = False
     if req.ai:
         add_ai(report, cfg, http, store, today, ask)

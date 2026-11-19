@@ -7,6 +7,7 @@ import json
 import sys
 import tempfile
 import unittest
+import urllib.parse
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import date, datetime
 from pathlib import Path
@@ -19,12 +20,14 @@ from kwstrategy import parse as P  # noqa: E402
 from kwstrategy.config import Config  # noqa: E402
 from kwstrategy.plan import clamp_counts, make_plan, naver_hints, normalize_keyword, parse_only, plan_cost  # noqa: E402
 from kwstrategy.report import build_report  # noqa: E402
-from kwstrategy.sources import Fetched  # noqa: E402
+from kwstrategy.plan import SourcePlan  # noqa: E402
+from kwstrategy.sources import Fetched, fetch_daum, fetch_portal_site, fetch_youtube  # noqa: E402
 from kwstrategy.strategy import detail_and_related  # noqa: E402
 
 FIX = ROOT / "tests" / "fixtures" / "airpods"
+EXTRA = json.loads((ROOT / "tests" / "fixtures" / "portal" / "daum_extra.json").read_text(encoding="utf-8"))
 KW = "에어팟프로3"
-ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "threads", "instagram", "tiktok", "coupang")}
+ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "nate", "zum", "google", "threads", "instagram", "tiktok", "coupang")}
 FAKE_SECRET = "SECRETVALUE123456"
 
 
@@ -34,7 +37,18 @@ def fixture(src: str) -> Fetched:
 
 
 def all_fetched() -> dict:
-    return {s: fixture(s) for s in ALL_KEYS}
+    """airpods 실측 + 실측에 없는 칸(다음 image · book · web_recent, 유튜브 recent, 네이트 · 줌)은 daum_extra.json 으로."""
+    out = {s: fixture(s) for s in ALL_KEYS if s not in ("nate", "zum")}
+    out["daum"].raw = {**out["daum"].raw, **{k: EXTRA[k] for k in ("image", "book", "web_recent")}}
+    out["youtube"].raw = {**out["youtube"].raw, "recent": out["youtube"].raw["search"]}
+    for site in ("nate", "zum"):
+        out[site] = Fetched(site, True, EXTRA[site])
+    return out
+
+
+def full_report(fetched: dict | None = None, only: str = "all") -> dict:
+    plans = make_plan(parse_only(only), ALL_KEYS, clamp_counts({}), 0, 2)
+    return build_report(KW, plans, fetched or all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
 
 
 class FakeHttp:
@@ -57,12 +71,25 @@ class FakeHttp:
         if "datalab/shopping" in url:
             return 200, fixture("datalab").raw["shopping"].get(body["category"], {"results": [{"data": []}]})
         if "dapi.kakao.com" in url:
-            kind = url.split("/v2/search/")[1].split("?")[0]
-            return 200, fixture("daum").raw[kind]
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+            query = q.get("query", [""])[0]
+            for site in ("nate", "zum"):
+                if query.startswith(f"site:{site}.com "):
+                    return 200, EXTRA[site]
+            if q.get("sort") == ["recency"]:
+                return 200, EXTRA["web_recent"]
+            kind = url.split("/search/")[1].split("?")[0]
+            return 200, fixture("daum").raw.get(kind) or EXTRA[kind]
+        if "youtube/v3/search" in url and "order=date" in url:
+            return 200, fixture("youtube").raw["search"]
         if "youtube/v3/search" in url:
             return 200, fixture("youtube").raw["search"]
         if "youtube/v3/videos" in url:
             return 200, fixture("youtube").raw["videos"]
+        if "suggestqueries.google.com" in url:
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query, keep_blank_values=True).get("q", [""])[0]
+            row = next((r for r in fixture("google").raw["queries"] if r["q"] == q), None)
+            return (200, [q, row["suggestions"], [], {}]) if row else (200, [q, [], [], {}])
         if "api.apify.com" in url:
             for p in ("instagram", "tiktok", "threads", "coupang"):
                 if Config().actor(p) in url:
@@ -91,10 +118,62 @@ class PlanTests(unittest.TestCase):
             normalize_keyword("가" * 41)
 
     def test_default_is_free_only(self):
-        self.assertEqual(parse_only(None), {"naver", "datalab", "daum", "youtube"})
-        self.assertEqual(parse_only("free,threads,insta"), {"naver", "datalab", "daum", "youtube", "threads", "instagram"})
+        free = {"naver", "datalab", "daum", "youtube", "nate", "zum", "google"}
+        self.assertEqual(parse_only(None), free)
+        self.assertEqual(parse_only("free,threads,insta"), free | {"threads", "instagram"})
         with self.assertRaises(ValueError):
             parse_only("facebook")
+
+    def test_stage2_sources_marked_not_implemented(self):
+        keys = {**ALL_KEYS, "bing": True}
+        plans = {p.source: p for p in make_plan(parse_only("free,google,bing"), keys, clamp_counts({}), 0, 2)}
+        self.assertEqual((plans["bing"].call, plans["bing"].reason), (False, "not_implemented"))
+        self.assertTrue(plans["google"].call, "구글 자동완성은 무료 · 키 없음")
+        self.assertIn("google", parse_only("all"))
+        self.assertNotIn("bing", parse_only("all"))
+
+    def test_google_is_keyless_and_ads_key_separate(self):
+        st = Config(env={}).key_state()
+        self.assertTrue(st["google"], "자동완성은 키 없이")
+        self.assertFalse(st["google_ads"], "검색량(광고)은 2단계 키")
+        self.assertTrue(Config(env={"GOOGLE_ADS_DEVELOPER_TOKEN": "x" * 10}).key_state()["google_ads"])
+        plans = {p.source: p for p in make_plan(parse_only("google"), Config(env={}).key_state(), clamp_counts({}), 0, 2)}
+        self.assertTrue(plans["google"].call)
+        self.assertEqual(plan_cost(list(plans.values())), 0.0)
+
+    def test_google_queries_at_most_five(self):
+        from kwstrategy.plan import google_queries
+
+        qs = google_queries(KW)
+        self.assertLessEqual(len(qs), 5)
+        self.assertEqual(qs[0], KW)
+        self.assertTrue(all(q.startswith(KW) for q in qs))
+        self.assertEqual(len(set(qs)), len(qs))
+
+    def test_youtube_daily_cap(self):
+        keys = {**ALL_KEYS, "nate": True, "zum": True}
+        plans = {p.source: p for p in make_plan(parse_only(None), keys, clamp_counts({}), 0, 2, youtube_left=0)}
+        self.assertEqual(plans["youtube"].reason, "capped")
+        self.assertTrue(plans["nate"].call)
+
+    def test_naver_ad_alias_keys(self):
+        cfg = Config(env={"NAVER_AD_API_KEY": "a" * 8, "NAVER_AD_SECRET_KEY": "b" * 8, "NAVER_AD_CUSTOMER_ID": "c" * 8})
+        self.assertTrue(cfg.key_state()["naver"])
+        self.assertEqual(cfg.key("NAVER_SEARCHAD_SECRET_KEY"), "b" * 8)
+        self.assertIn("b" * 8, cfg.secrets())
+
+    def test_youtube_cap_config_and_store_count(self):
+        self.assertEqual(Config(env={}).youtube_cap, 40)
+        self.assertEqual(Config(env={"DAILY_YOUTUBE_CAP": "3"}).youtube_cap, 3)
+        with tempfile.TemporaryDirectory() as t:
+            from kwstrategy.store import Store
+
+            st = Store(Path(t))
+            d = date(2026, 11, 19)
+            self.assertEqual(st.youtube_calls(d), 0)
+            self.assertEqual(st.add_youtube_call(d), 1)
+            self.assertEqual(st.youtube_calls(d), 1)
+            self.assertTrue((Path(t) / "youtube_calls.json").exists())
 
     def test_unpicked_paid_platforms_are_skipped_and_free(self):
         plans = make_plan(parse_only("free,threads"), ALL_KEYS, clamp_counts({}), 0.0, 2.0)
@@ -173,6 +252,58 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(y["status"], "ok")
         self.assertTrue(all("youtube.com/watch?v=" in s["url"] for s in y["samples"]))
 
+    def test_daum_six_kinds_metrics_and_samples(self):
+        raw = all_fetched()["daum"].raw
+        d = P.parse_daum(KW, raw)
+        self.assertEqual([m["label"] for m in d["metrics"]], ["웹문서 수", "동영상 수", "이미지 수", "블로그 글 수", "책 수", "카페 글 수"])
+        kinds = {s["kind"] for s in d["samples"]}
+        self.assertEqual(kinds, {"web", "vclip", "image", "blog", "book", "cafe"})
+        self.assertTrue(all(s["url"].startswith(("http://", "https://")) for s in d["samples"]))
+        self.assertTrue(all(sum(1 for s in d["samples"] if s["kind"] == k) <= 5 for k in kinds))
+        self.assertNotIn("web_recent", kinds)
+
+    def test_daum_failed_kind_is_dropped(self):
+        raw = {**all_fetched()["daum"].raw, "book": {"_error": "HTTP 500"}}
+        d = P.parse_daum(KW, raw)
+        labels = [m["label"] for m in d["metrics"]]
+        self.assertNotIn("책 수", labels)
+        self.assertIn("웹문서 수", labels)
+        self.assertEqual(d["status"], "ok")
+
+    def test_portal_site_filters_lookalike_domains(self):
+        raw = {"documents": [{"url": "https://news.nate.com/a", "title": "a"}, {"url": "https://news.nate.com.evil.kr/b", "title": "b"},
+                             {"url": "http://x.com/?u=nate.com", "title": "c"}, {"url": "javascript:alert(1)", "title": "d"}]}
+        ev = P.parse_portal_site("nate", KW, raw)
+        self.assertEqual([s["url"] for s in ev["samples"]], ["https://news.nate.com/a"])
+        self.assertIn("검색량 아님", ev["basis"])
+        self.assertFalse(ev["native_api"])
+        self.assertEqual(ev["connection"], "alternative")
+        self.assertEqual(ev["metrics"], [{"label": "이번에 가져온 문서", "value": 1}])
+
+    def test_portal_site_bare_domain_and_empty(self):
+        ev = P.parse_portal_site("zum", KW, {"documents": [{"url": "https://zum.com/x", "title": "x"}, {"url": "https://notzum.com/y", "title": "y"}]})
+        self.assertEqual([s["url"] for s in ev["samples"]], ["https://zum.com/x"])
+        self.assertEqual(ev["basis"], "줌 콘텐츠 · 다음 웹 검색 인덱스의 site:zum.com 결과 · 자체 검색 API · 검색량 아님")
+        self.assertEqual(P.parse_portal_site("zum", KW, {"documents": []})["status"], "empty")
+
+    def test_recent_evidence_sorted_missing_dates_last(self):
+        raw = {"web_recent": {"documents": [{"url": "https://a.kr", "title": "a", "datetime": "2026-11-01T00:00:00+09:00"},
+                                             {"url": "https://b.kr", "title": "b"},
+                                             {"url": "https://c.kr", "title": "c", "datetime": "2026-11-15T00:00:00+09:00"}]}}
+        self.assertEqual([i["url"] for i in P.recent_items("daum", raw)], ["https://c.kr", "https://a.kr", "https://b.kr"])
+
+    def test_recent_items_odd_dates_and_youtube(self):
+        raw = {"web_recent": {"documents": [{"url": "https://a.kr", "title": "a", "datetime": "어제"},
+                                             {"url": "ftp://x.kr", "title": "x", "datetime": "2026-11-20T00:00:00+09:00"},
+                                             {"url": "https://c.kr", "title": "c", "datetime": "2026-11-15T00:00:00+09:00"},
+                                             {"url": "https://d.kr", "title": "d", "datetime": None}]}}
+        self.assertEqual([i["url"] for i in P.recent_items("daum", raw)], ["https://c.kr", "https://a.kr", "https://d.kr"])
+        self.assertEqual(P.recent_items("daum", {"web_recent": {"_error": "HTTP 500"}}), [])
+        yt = P.recent_items("youtube", {"recent": fixture("youtube").raw["search"]})
+        self.assertTrue(yt and all("youtube.com/watch?v=" in i["url"] for i in yt))
+        self.assertEqual([i["published"] for i in yt], sorted((i["published"] for i in yt), reverse=True))
+        self.assertEqual(set(yt[0]), {"title", "url", "published"})
+
     def test_derived_detail_keywords_from_root(self):
         ev = P.parse_naver(KW, fixture("naver").raw)
         detail, related = detail_and_related(KW, ev)
@@ -191,12 +322,181 @@ class ParseTests(unittest.TestCase):
         detail, _ = detail_and_related(KW, naver)
         self.assertEqual(detail, [f"{KW} 한쪽분실", f"{KW} 중고"])
 
+    def test_no_borrowed_tails_for_plain_keyword(self):
+        naver = {"related": [{"keyword": "캠핑카"}, {"keyword": "캠핑카렌트"}, {"keyword": "캠핑의자추천"}]}
+        detail, related = detail_and_related("캠핑의자", naver)
+        self.assertEqual(detail, ["캠핑의자추천"])
+        self.assertIn("캠핑카", related)
+
+    def test_is_model_name(self):
+        from kwstrategy.plan import is_model_name
+
+        self.assertTrue(is_model_name("에어팟프로3"))
+        self.assertTrue(is_model_name("갤럭시 3세대"))
+        self.assertFalse(is_model_name("캠핑의자"))
+        self.assertFalse(is_model_name("파크골프"))
+
+
+class SourceTests(unittest.TestCase):
+    def test_daum_six_kinds_and_recent(self):
+        http = FakeHttp()
+        f = fetch_daum(http, fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("daum", True))
+        self.assertTrue(f.ok)
+        self.assertEqual(set(f.raw), {"web", "vclip", "image", "blog", "book", "cafe", "web_recent"})
+        self.assertTrue(any("/v3/search/book" in u for u in http.calls))
+        self.assertTrue(any("sort=recency" in u for u in http.calls))
+        self.assertTrue(all("size=5" in u for u in http.calls))
+
+    def test_daum_partial_failure_keeps_rest(self):
+        f = fetch_daum(FakeHttp(fail={"/v3/search/book"}), fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("daum", True))
+        self.assertTrue(f.ok)
+        self.assertIn("_error", f.raw["book"])
+        self.assertNotIn("_error", f.raw["web"])
+
+    def test_daum_all_fail_is_error(self):
+        f = fetch_daum(FakeHttp(fail={"dapi.kakao.com"}), fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("daum", True))
+        self.assertFalse(f.ok)
+
+    def test_youtube_recent_added(self):
+        http = FakeHttp()
+        f = fetch_youtube(http, fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("youtube", True))
+        self.assertIn("recent", f.raw)
+        recent_url = next(u for u in http.calls if "order=date" in u)
+        self.assertIn("maxResults=5", recent_url)
+        self.assertNotIn("publishedAfter", recent_url)
+
+    def test_youtube_recent_failure_keeps_source_ok(self):
+        f = fetch_youtube(FakeHttp(fail={"order=date"}), fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("youtube", True))
+        self.assertTrue(f.ok)
+        self.assertIn("_error", f.raw["recent"])
+
+    def test_portal_site_query(self):
+        http = FakeHttp()
+        f = fetch_portal_site(http, fake_cfg(Path(tempfile.mkdtemp())), KW, SourcePlan("nate", True))
+        self.assertTrue(f.ok)
+        self.assertTrue(any("site%3Anate.com" in u and "size=10" in u for u in http.calls))
+        self.assertEqual(f.source, "nate")
+
+    def test_fetch_all_calls_nate_zum_google_not_bing(self):
+        from kwstrategy.sources import fetch_all
+
+        keys = {**ALL_KEYS, "bing": True}
+        plans = make_plan(parse_only("free,google,bing"), keys, clamp_counts({}), 0, 2)
+        http = FakeHttp()
+        got = fetch_all(http, fake_cfg(Path(tempfile.mkdtemp())), KW, plans)
+        self.assertTrue(got["nate"].ok and got["zum"].ok)
+        self.assertTrue(got["google"].ok)
+        self.assertNotIn("bing", got)
+        self.assertTrue(any("site%3Azum.com" in u for u in http.calls))
+
+
+class GoogleTests(unittest.TestCase):
+    """구글 자동완성 (키 없음). 실측 응답(에어팟프로3, 2026-11-19) 사용."""
+
+    def test_fetch_google_url_and_no_key(self):
+        from kwstrategy.sources import fetch_google
+
+        http = FakeHttp()
+        f = fetch_google(http, Config(env={}), KW, SourcePlan("google", True))
+        self.assertTrue(f.ok)
+        self.assertEqual(len(http.calls), 5)
+        for u in http.calls:
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(u).query, keep_blank_values=True)
+            self.assertTrue(u.startswith("https://suggestqueries.google.com/complete/search?"))
+            self.assertEqual((q["client"], q["hl"], q["gl"], q["oe"]), (["firefox"], ["ko"], ["kr"], ["utf-8"]))
+            self.assertNotIn("key", q)
+        self.assertEqual([r["q"] for r in f.raw["queries"]][0], KW)
+
+    def test_fetch_google_partial_and_total_failure(self):
+        from kwstrategy.sources import fetch_google
+
+        f = fetch_google(FakeHttp(fail={"%E3%84%B1"}), Config(env={}), KW, SourcePlan("google", True))  # 'ㄱ' 줄만 실패
+        self.assertTrue(f.ok)
+        self.assertEqual(sum("_error" in r for r in f.raw["queries"]), 1)
+        self.assertIn("실패한 말 수", [m["label"] for m in P.parse_google(KW, f.raw)["metrics"]])
+        bad = fetch_google(FakeHttp(fail={"suggestqueries"}), Config(env={}), KW, SourcePlan("google", True))
+        self.assertFalse(bad.ok)
+        self.assertIn("구글 자동완성 모두 실패", bad.error)
+
+    def test_fetch_google_odd_body_is_error_row(self):
+        from kwstrategy.sources import fetch_google
+
+        class Odd:
+            def request(self, *a, **k):
+                return 200, {"_error": "JSON 아님"}
+
+        self.assertFalse(fetch_google(Odd(), Config(env={}), KW, SourcePlan("google", True)).ok)
+
+    def test_parse_google_real(self):
+        ev = P.parse_google(KW, fixture("google").raw)
+        self.assertEqual(ev["status"], "ok")
+        self.assertTrue(ev["suggestion_only"])
+        self.assertIn("검색량 아님", ev["basis"])
+        self.assertEqual(ev["volume"]["status"], "not_implemented")
+        kws = [r["keyword"] for r in ev["related"]]
+        self.assertIn("에어팟프로3 페어링", kws)
+        self.assertNotIn(KW, kws, "키워드 자신은 뺀다")
+        self.assertNotIn("에어팟프로3 vs", kws, "넣은 말 그대로는 뺀다")
+        self.assertEqual(len(kws), len({P.squash(k) for k in kws}), "겹친 말은 한 번")
+        self.assertTrue(all(set(r) == {"keyword", "query", "rank"} for r in ev["related"]), "검색량 같은 숫자 칸 없음")
+        self.assertEqual(ev["related"][0], {"keyword": "에어팟프로3 페어링", "query": KW, "rank": 2})
+
+    def test_parse_google_empty(self):
+        ev = P.parse_google(KW, {"queries": [{"q": KW, "suggestions": [KW]}]})
+        self.assertEqual(ev["status"], "empty")
+        self.assertEqual(P.parse_google(KW, {})["status"], "empty")
+
+    def test_google_strategy(self):
+        from kwstrategy.strategy import google_compare, platform_strategy
+
+        ev = P.parse_google(KW, fixture("google").raw)
+        s = platform_strategy(KW, ev, None)
+        self.assertEqual(s["source"], "google_autocomplete")
+        self.assertEqual(s["hashtags"], [])
+        self.assertLessEqual(len(s["detail_keywords"]), 10)
+        self.assertTrue(all(P.squash(KW) in P.squash(d) for d in s["detail_keywords"]))
+        self.assertFalse(any(" vs " in d for d in s["detail_keywords"]))
+        # 첫 말만 몰리지 않게: 'ㄱ' · 'ㅅ' 줄에서 온 말도 들어간다
+        self.assertIn("에어팟프로3 기능", s["detail_keywords"])
+        self.assertIn("에어팟프로3 심박수 측정", s["detail_keywords"])
+        self.assertEqual(google_compare(KW, ev)[:3], ["에어팟5", "버즈4프로", "에어팟4"])
+        self.assertIn("버즈4프로", s["related_keywords"])
+        self.assertIn("검색량", s["detail_note"])
+        self.assertTrue(any("검색량 숫자는 없어요" in h for h in s["how_to"]))
+
+    def test_google_in_report(self):
+        r = full_report()
+        g = next(p for p in r["platforms"] if p["platform"] == "google")
+        self.assertEqual(g["status"], "ok")
+        self.assertEqual(g["strategy"]["source"], "google_autocomplete")
+        self.assertIn("구글은 자동완성 추천어예요 — 검색량이 아니에요", r["rules"])
+        nv = next(p for p in r["platforms"] if p["platform"] == "naver")
+        self.assertNotEqual(nv["strategy"]["detail_keywords"], g["strategy"]["detail_keywords"], "네이버 칸에 구글을 섞지 않음")
+        f = all_fetched()
+        f["google"] = Fetched("google", False, error="HTTP 429")
+        r2 = full_report(f)
+        self.assertEqual(next(p for p in r2["platforms"] if p["platform"] == "google")["status"], "error")
+        self.assertEqual([e["source"] for e in r2["errors"]], ["google"])
+        self.assertEqual(next(p for p in r2["platforms"] if p["platform"] == "naver")["status"], "ok")
+
+    def test_cli_google_only_without_env(self):
+        with tempfile.TemporaryDirectory() as t:
+            cfg = Config(env={}, data_dir=Path(t))
+            http = FakeHttp()
+            code, out, err = run_cli([KW, "--only", "google"], cfg, http)
+            self.assertEqual(code, 0)
+            self.assertIn("google: 부름 · 무료 (자동완성", err)
+            self.assertTrue(all("suggestqueries.google.com" in u for u in http.calls))
+            r = json.loads(out)
+            self.assertEqual(r["cost_usd"], 0.0)
+            self.assertEqual(next(p for p in r["platforms"] if p["platform"] == "google")["status"], "ok")
+
 
 class ReportTests(unittest.TestCase):
     def test_full_report_shape_and_order(self):
         plans = make_plan(parse_only("all"), ALL_KEYS, clamp_counts({}), 0, 2)
         r = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
-        self.assertEqual([p["platform"] for p in r["platforms"]], ["naver", "youtube", "instagram", "threads", "tiktok", "coupang", "daum"])
+        self.assertEqual([p["platform"] for p in r["platforms"]], ["naver", "google", "youtube", "instagram", "threads", "tiktok", "coupang", "daum", "nate", "zum"])
         ig = next(p for p in r["platforms"] if p["platform"] == "instagram")
         self.assertEqual(ig["strategy"]["hashtags"][0], "#에어팟프로3")
         self.assertLessEqual(len(ig["strategy"]["hashtags"]), 5)
@@ -205,6 +505,43 @@ class ReportTests(unittest.TestCase):
         self.assertIsNotNone(r["summary"]["shopping"])
         self.assertIsNotNone(r["summary"]["shortform"])
         self.assertIn("(추론)", r["summary"]["headline"])
+
+    def test_nate_zum_platforms_have_evidence_only(self):
+        r = full_report()
+        by = {p["platform"]: p for p in r["platforms"]}
+        for site, url in (("nate", "https://news.nate.com/view/20261116n00001"), ("zum", "https://news.zum.com/articles/1000001")):
+            self.assertEqual(by[site]["strategy"], {})
+            self.assertEqual(by[site]["status"], "ok")
+            self.assertIn(url, [s["url"] for s in by[site]["evidence"]["samples"]])
+            self.assertFalse(any("evil" in s["url"] or "x.com" in s["url"] for s in by[site]["evidence"]["samples"]))
+        self.assertIn("네이트 · 줌은 다음 인덱스로 찾은 문서예요 — 자체 검색량이 아니에요", r["rules"])
+
+    def test_recent_evidence_in_report(self):
+        r = full_report()
+        self.assertEqual([e["source"] for e in r["recent_evidence"]], ["daum_web", "youtube"])
+        self.assertTrue(all(e["order"] == "date_descending" for e in r["recent_evidence"]))
+        daum = r["recent_evidence"][0]["items"]
+        self.assertEqual(daum[-1]["url"], "https://blog.example.kr/airpods-pro3-review", "날짜 없는 것은 끝")
+        f = all_fetched()
+        f["youtube"] = Fetched("youtube", False, error="HTTP 403")
+        self.assertEqual([e["source"] for e in full_report(f)["recent_evidence"]], ["daum_web"])
+
+    def test_volumes_never_summed(self):
+        r = full_report()
+        self.assertEqual([v["portal"] for v in r["volumes"]], ["naver", "google", "bing"])
+        self.assertFalse(any("total" in v or "sum" in v for v in r["volumes"]))
+        self.assertEqual(r["volumes"][2]["country"], "US")
+        nv = r["volumes"][0]
+        self.assertEqual((nv["country"], nv["language"], nv["period"]), ("KR", "ko", "최근 한 달"))
+        self.assertGreater(nv["mobile"], 0)
+        self.assertEqual(r["volumes"][1]["status"], "not_implemented", "구글은 자동완성만 — 검색량은 아직")
+        self.assertIn("GOOGLE_ADS_DEVELOPER_TOKEN", r["volumes"][1]["note"])
+        self.assertNotIn("pc", r["volumes"][1])
+        self.assertEqual(full_report(only="naver")["volumes"][1]["status"], "skipped", "고르지 않음")
+        keys = {**ALL_KEYS, "bing": True}
+        plans = make_plan(parse_only("all,google,bing"), keys, clamp_counts({}), 0, 2)
+        r2 = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
+        self.assertEqual([v["status"] for v in r2["volumes"][1:]], ["not_implemented", "not_implemented"])
 
     def test_one_failure_keeps_others(self):
         f = all_fetched()
@@ -250,6 +587,19 @@ class CliTests(unittest.TestCase):
         _, out, err = run_cli([KW, "--only", "free,threads"], self.cfg, http)
         self.assertEqual(len(http.calls), n, "두 번째는 호출 0")
         self.assertTrue(json.loads(out)["cached"])
+
+    def test_youtube_calls_counted_and_capped(self):
+        from kwstrategy.store import Store
+
+        day = date(2026, 11, 19)
+        self.cfg.env["DAILY_YOUTUBE_CAP"] = "1"
+        http = FakeHttp()
+        run_cli([KW], self.cfg, http, day)
+        run_cli([KW], self.cfg, http, day)  # 저장본 → 세지 않음
+        self.assertEqual(Store(self.tmp).youtube_calls(day), 1)
+        http = FakeHttp()
+        run_cli(["다른키워드", "--no-cache"], self.cfg, http, day)
+        self.assertFalse(any("youtube" in u for u in http.calls), "하루 상한 다 씀 → 유튜브 안 부름")
 
     def test_spend_recorded_and_cap_respected(self):
         from kwstrategy.store import Store

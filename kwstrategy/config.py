@@ -7,10 +7,22 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# 무료 소스 / 유료(Apify) 플랫폼
-FREE_SOURCES = ("naver", "datalab", "daum", "youtube")
+# 무료 소스 / 2단계 자리(계정 필요, 아직 안 부름) / 유료(Apify) 플랫폼
+# google = 키 없는 공개 자동완성 (검색량 아님). 구글 검색량(광고 키워드 플래너)은 2단계 — 아직 안 부른다.
+FREE_SOURCES = ("naver", "datalab", "daum", "youtube", "nate", "zum", "google")
+STAGE2_SOURCES = ("bing",)
 PAID_PLATFORMS = ("threads", "instagram", "tiktok", "coupang")
-ALL_SOURCES = FREE_SOURCES + PAID_PLATFORMS
+ALL_SOURCES = FREE_SOURCES + STAGE2_SOURCES + PAID_PLATFORMS
+
+# 유튜브 하루 조회 상한 (조회 수 기준)
+DEFAULT_YOUTUBE_CAP = 40
+
+# 본 이름이 비면 보는 다른 이름 (portal-search-intent .env 와 같이 쓰려고)
+KEY_ALIASES = {
+    "NAVER_SEARCHAD_API_KEY": "NAVER_AD_API_KEY",
+    "NAVER_SEARCHAD_SECRET_KEY": "NAVER_AD_SECRET_KEY",
+    "NAVER_SEARCHAD_CUSTOMER_ID": "NAVER_AD_CUSTOMER_ID",
+}
 
 # Apify 1개당 값 (2026-11-19 실측) + 실행 1번 시작 값
 UNIT_USD = {"threads": 0.008, "instagram": 0.0023, "tiktok": 0.002, "coupang": 0.006}
@@ -35,6 +47,21 @@ SECRET_NAMES = (
     "KAKAO_REST_API_KEY",
     "YOUTUBE_API_KEY",
     "GEMINI_API_KEY",
+    # 별칭
+    *KEY_ALIASES.values(),
+    # 2단계 (구글 · 빙 광고 계정) — 아직 안 부르지만 값이 섞이지 않게 검사한다
+    "GOOGLE_ADS_DEVELOPER_TOKEN",
+    "GOOGLE_ADS_CLIENT_ID",
+    "GOOGLE_ADS_CLIENT_SECRET",
+    "GOOGLE_ADS_REFRESH_TOKEN",
+    "GOOGLE_ADS_CUSTOMER_ID",
+    "GOOGLE_ADS_LOGIN_CUSTOMER_ID",
+    "BING_ADS_DEVELOPER_TOKEN",
+    "BING_ADS_CLIENT_ID",
+    "BING_ADS_CLIENT_SECRET",
+    "BING_ADS_REFRESH_TOKEN",
+    "BING_ADS_CUSTOMER_ID",
+    "BING_ADS_ACCOUNT_ID",
 )
 
 
@@ -59,14 +86,15 @@ class Config:
     @classmethod
     def load(cls, env_file: Path | None = None) -> "Config":
         env = load_dotenv(env_file or ROOT / ".env")
-        env.update({k: v for k, v in os.environ.items() if k in SECRET_NAMES or k.startswith(("ACTOR_", "APIFY_MAX", "DAILY_USD"))})
+        env.update({k: v for k, v in os.environ.items() if k in SECRET_NAMES or k.startswith(("ACTOR_", "APIFY_MAX", "DAILY_USD", "DAILY_YOUTUBE_CAP"))})
         return cls(env=env)
 
     def key(self, name: str) -> str:
-        return self.env.get(name, "")
+        """본 이름이 비면 별칭(KEY_ALIASES)을 본다."""
+        return self.env.get(name) or self.env.get(KEY_ALIASES.get(name, ""), "")
 
     def has(self, *names: str) -> bool:
-        return all(self.env.get(n) for n in names)
+        return all(self.key(n) for n in names)
 
     def actor(self, platform: str) -> str:
         return self.env.get(f"ACTOR_{'IG_HASHTAG' if platform == 'instagram' else platform.upper()}", DEFAULT_ACTORS[platform])
@@ -79,6 +107,10 @@ class Config:
     def daily_cap_usd(self) -> float:
         return float(self.env.get("DAILY_USD_CAP", "2.00"))
 
+    @property
+    def youtube_cap(self) -> int:
+        return int(self.env.get("DAILY_YOUTUBE_CAP") or DEFAULT_YOUTUBE_CAP)
+
     def secrets(self) -> list[str]:
         """결과 · 로그에 섞여 들어가지 않았는지 검사할 값들."""
         return [v for k, v in self.env.items() if k in SECRET_NAMES and len(v) >= 6]
@@ -89,5 +121,13 @@ class Config:
             "datalab": self.has("NAVER_OPENAPI_CLIENT_ID", "NAVER_OPENAPI_CLIENT_SECRET"),
             "daum": self.has("KAKAO_REST_API_KEY"),
             "youtube": self.has("YOUTUBE_API_KEY"),
+            # 네이트 · 줌 = 카카오(다음 웹 검색 site:) 로 찾는다
+            "nate": self.has("KAKAO_REST_API_KEY"),
+            "zum": self.has("KAKAO_REST_API_KEY"),
+            # 구글 자동완성은 키가 필요 없다. 구글 광고(검색량)는 2단계 — 키 있음/없음만 보여 준다
+            "google": True,
+            "google_ads": self.has("GOOGLE_ADS_DEVELOPER_TOKEN"),
+            # 2단계: 키가 있어도 아직 not_implemented (plan 에서 정함)
+            "bing": self.has("BING_ADS_DEVELOPER_TOKEN"),
             **{p: self.has("APIFY_TOKEN") for p in PAID_PLATFORMS},
         }
