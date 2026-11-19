@@ -9,7 +9,7 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from .config import ALL_SOURCES, PAID_PLATFORMS, Config
+from .config import ALL_SOURCES, FREE_SOURCES, PAID_PLATFORMS, STAGE2_SOURCES, Config
 from .report import assert_no_secrets
 from .service import Request, add_ai, estimate, lookup, today_kst  # noqa: F401  (add_ai: 예전 경로 호환)
 from .sources import SHOP_CATEGORIES, Http
@@ -19,7 +19,8 @@ from .store import Store
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="kw-strategy", description="키워드 하나 → 플랫폼별 해시태그 · 키워드 공략과 근거 (JSON)")
     ap.add_argument("keyword")
-    ap.add_argument("--only", help=f"부를 소스 (쉼표). 기본 free(무료만). 가능: {', '.join(ALL_SOURCES)}, free, all")
+    ap.add_argument("--only", help=(f"부를 소스 (쉼표). 기본 free(무료만: {', '.join(FREE_SOURCES)} — 네이트 · 줌은 카카오 키로). "
+                                    f"가능: {', '.join(ALL_SOURCES)}, free, all. {' · '.join(STAGE2_SOURCES)}는 2단계(아직 준비 중, all에 안 들어감)"))
     for p in PAID_PLATFORMS:
         ap.add_argument(f"--{p}", type=int, metavar="N", help=f"{p} 가져올 개수")
     ap.add_argument("--shop-category", help="쇼핑인사이트 분야 코드 (기본: 10개 분야 중 자동)", choices=sorted(SHOP_CATEGORIES))
@@ -73,6 +74,7 @@ def run(argv: list[str] | None = None, cfg: Config | None = None, http: Http | N
     out = json.dumps(report, ensure_ascii=False, indent=1)
     assert_no_secrets(out, cfg.secrets())
     if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         Path(a.out).write_text(out, encoding="utf-8")
         spent_now = 0.0 if report.get("cached") else report["cost_usd"]
         print(f"[저장] {a.out} · 이번 비용 {spent_now:.3f}달러" + (" (저장본)" if report.get("cached") else ""), file=sys.stderr)

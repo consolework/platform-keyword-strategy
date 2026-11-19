@@ -65,6 +65,15 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(d["keys"]["threads"])
         self.assertNotIn(FAKE_SECRET, text)
 
+    def test_health_lists_new_sources(self):
+        self.start()
+        code, d, _ = self.call("GET", "/health")
+        self.assertEqual(code, 200)
+        for k in ("nate", "zum", "google", "bing"):
+            self.assertIn(k, d["keys"])
+        self.assertTrue(d["keys"]["nate"], "카카오 키로 네이트 · 줌")
+        self.assertFalse(d["keys"]["google"], "2단계 키 없음")
+
     def test_estimate_calls_nothing(self):
         self.start()
         code, d, _ = self.call("POST", "/estimate", {"keyword": KW, "only": "free,threads", "counts": {"threads": 5}})

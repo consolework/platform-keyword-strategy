@@ -90,11 +90,20 @@ def add_ai(report: dict, cfg: Config, http: Http, store: Store, today: date, ask
     return report
 
 
+def with_new_fields(report: dict[str, Any]) -> dict[str, Any]:
+    """예전 모양 저장본에도 새 칸이 있게: 없으면 intent=None, recent_evidence=[], volumes=[]."""
+    report.setdefault("intent", None)
+    report.setdefault("recent_evidence", [])
+    report.setdefault("volumes", [])
+    return report
+
+
 def lookup(req: Request, est: Estimate, cfg: Config, http: Http, store: Store, today: date, ask=None) -> dict[str, Any]:
     """조회 → 보고서. 같은 날 같은 조회는 저장본 (소스 호출 0)."""
     key = Store.cache_key(est.keyword, est.selected, est.counts)
     report = None if req.no_cache else store.load(today, key)
     if report:
+        with_new_fields(report)
         report["cached"] = True
         if req.ai and (req.ai_again or (report.get("ai") or {}).get("status") != "ok"):
             add_ai(report, cfg, http, store, today, ask)
@@ -111,7 +120,7 @@ def lookup(req: Request, est: Estimate, cfg: Config, http: Http, store: Store, t
             text = json.dumps({"ok": f.ok, "raw": f.raw, "usd": f.usd, "error": f.error}, ensure_ascii=False)
             assert_no_secrets(text, cfg.secrets())
             (d / f"{src}.json").write_text(text, encoding="utf-8")
-    report = build_report(est.keyword, est.plans, fetched, datetime.now(KST), est.counts)
+    report = with_new_fields(build_report(est.keyword, est.plans, fetched, datetime.now(KST), est.counts))
     report["cached"] = False
     if req.ai:
         add_ai(report, cfg, http, store, today, ask)
