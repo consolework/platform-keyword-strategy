@@ -106,6 +106,13 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(self.call("GET", "/health")[0], 401)
         self.assertEqual(self.call("GET", "/health", headers={"Authorization": "Bearer tok-123"})[0], 200)
 
+    def test_forged_browser_requests_rejected(self):
+        self.start()
+        self.assertEqual(self.call("POST", "/lookup", {"keyword": KW}, {"Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.call("POST", "/lookup", {"keyword": KW}, {"Content-Type": "text/plain"})[0], 403)
+        self.assertEqual(self.call("GET", "/health", headers={"Host": "evil.example:8765"})[0], 403)
+        self.assertEqual(self.http.calls, [], "거절된 요청은 소스 호출 0")
+
     def test_public_host_needs_token(self):
         cfg = fake_cfg(Path(tempfile.mkdtemp()))
         with self.assertRaises(SystemExit):

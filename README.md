@@ -34,12 +34,13 @@ python3 -m kwstrategy "에어팟프로3" --only free,threads,instagram --threads
 python3 -m kwstrategy serve --port 8765      # 기본 127.0.0.1 (이 컴퓨터에서만)
 
 curl 127.0.0.1:8765/health                                   # 소스별 키 있음/없음 (값은 안 냄)
-curl -X POST 127.0.0.1:8765/estimate -d '{"keyword":"에어팟프로3","only":["free","threads"],"counts":{"threads":5}}'
-curl -X POST 127.0.0.1:8765/lookup   -d '{"keyword":"에어팟프로3","only":["free","instagram"],"ai":true}'
+curl -X POST 127.0.0.1:8765/estimate -H 'Content-Type: application/json' -d '{"keyword":"에어팟프로3","only":["free","threads"],"counts":{"threads":5}}'
+curl -X POST 127.0.0.1:8765/lookup   -H 'Content-Type: application/json' -d '{"keyword":"에어팟프로3","only":["free","instagram"],"ai":true}'
 ```
 
 - `/estimate`는 예상 비용만 계산하고 소스는 부르지 않는다. `/lookup` 응답은 `{"estimate", "report"}`이고, `report`는 CLI 결과와 모양이 같다.
 - 유료 플랫폼은 `only`에 넣은 것만 부른다. 기본은 무료만이다. 저장본 · 하루 상한 · AI 상한은 CLI와 같다.
+- 브라우저에서 온 요청(Origin 있음), JSON이 아닌 POST, 이 컴퓨터 주소가 아닌 Host는 403으로 거절한다 (다른 사이트가 몰래 유료 조회를 부르지 못하게).
 - 127.0.0.1이 아닌 주소로 열려면 `.env`에 `KW_SERVER_TOKEN`을 넣어야 한다. 그러면 요청마다 `Authorization: Bearer <토큰>`이 필요하다.
 
 ## 키

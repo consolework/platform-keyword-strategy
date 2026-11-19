@@ -85,6 +85,18 @@ def make_handler(cfg: Config, http: Http, store: Store, today: Callable[[], date
             self.end_headers()
             self.wfile.write(raw)
 
+        def _forged(self) -> str | None:
+            """브라우저 페이지가 몰래 보내는 요청(CSRF · DNS 리바인딩)을 막는다. 이 서버는 브라우저용이 아니다."""
+            if self.headers.get("Origin"):
+                return "브라우저에서 온 요청은 받지 않아요"
+            if not token:
+                host = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+                if host not in LOOPBACK:
+                    return "이 컴퓨터 주소로만 불러 주세요"
+            if self.command == "POST" and (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+                return "Content-Type: application/json 으로 보내 주세요"
+            return None
+
         def _authorized(self) -> bool:
             if not token:
                 return True
@@ -101,6 +113,9 @@ def make_handler(cfg: Config, http: Http, store: Store, today: Callable[[], date
                 raise BadRequest("JSON 이 아니에요") from None
 
         def do_GET(self) -> None:  # noqa: N802
+            bad = self._forged()
+            if bad:
+                return self._send(403, {"error": bad})
             if not self._authorized():
                 return self._send(401, {"error": "토큰이 필요해요"})
             if self.path.split("?")[0] == "/health":
@@ -108,6 +123,9 @@ def make_handler(cfg: Config, http: Http, store: Store, today: Callable[[], date
             self._send(404, {"error": "없는 주소예요"})
 
         def do_POST(self) -> None:  # noqa: N802
+            bad = self._forged()
+            if bad:
+                return self._send(403, {"error": bad})
             if not self._authorized():
                 return self._send(401, {"error": "토큰이 필요해요"})
             path = self.path.split("?")[0]
