@@ -218,12 +218,19 @@ def fetch_google(http: Http, cfg: Config, kw: str, plan: SourcePlan) -> Fetched:
 
 
 def actor_input(platform: str, kw: str, count: int) -> dict:
+    from .plan import volume_keywords
+
     tag = kw.replace(" ", "")
     return {
         "instagram": {"hashtags": [tag], "resultsType": "posts", "resultsLimit": count},
         "tiktok": {"hashtags": [tag], "resultsPerPage": count},
         "threads": {"keywords": [kw], "maxItemsPerKeyword": count, "sortByRecent": True, "outputFormat": "json"},
         "coupang": {"keywords": [kw], "maxProductsPerKeyword": count, "includeDetail": False, "sortBy": "relevance"},
+        # 구글 키워드 플래너 값 (광고 계정 없이). metrics = 넣은 말만 (ideas 는 줄 수만큼 요금이라 안 씀)
+        "google_volume": {"keywords": volume_keywords(kw)[:count], "mode": "metrics", "geo": "kr", "language": "ko", "network": "GOOGLE_SEARCH", "aiVolume": False},
+        # 구글 트렌드 상대 관심도 (0~100) + 함께 찾는 말. 지역별 · 시간표 원본은 안 받음
+        "google_trend": {"mode": "keywords", "keywords": [kw], "geo": "KR", "timeRange": "today 12-m", "includeRelatedQueries": True,
+                         "includeInterestOverTime": False, "includeInterestByRegion": False, "language": "ko"},
     }[platform]
 
 

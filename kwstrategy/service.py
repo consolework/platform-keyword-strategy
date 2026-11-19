@@ -7,8 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from .config import PAID_PLATFORMS, Config
-from .plan import SourcePlan, clamp_counts, estimate_usd, make_plan, normalize_keyword, parse_only, plan_cost
+from .config import PAID_DATA, PAID_PLATFORMS, PAID_SOURCES, Config
+from .plan import SourcePlan, clamp_counts, data_counts, estimate_usd, make_plan, normalize_keyword, parse_only, plan_cost
 from .report import assert_no_secrets, build_report
 from .sources import Http, fetch_all
 from .store import Store
@@ -41,10 +41,14 @@ class Estimate:
     def lines(self) -> list[str]:
         out = []
         for p in self.plans:
-            if p.call and p.source in PAID_PLATFORMS:
+            if p.call and p.source == "google_volume":
+                out.append(f"google_volume: 부름 · 예상 {estimate_usd(p.source, p.count):.3f}달러 (구글 월 검색량, 말 {p.count}개)")
+            elif p.call and p.source == "google_trend":
+                out.append(f"google_trend: 부름 · 예상 {estimate_usd(p.source, p.count):.3f}달러 (구글 트렌드 상대 관심도)")
+            elif p.call and p.source in PAID_PLATFORMS:
                 out.append(f"{p.source}: 부름 · 예상 {estimate_usd(p.source, p.count):.3f}달러 ({p.count}개)")
             elif p.call and p.source == "google":
-                out.append("google: 부름 · 무료 (자동완성, 키 없음 · 검색량은 아직 안 부름)")
+                out.append("google: 부름 · 무료 (자동완성, 키 없음 · 검색량 아님 — 검색량은 google_volume)")
             elif p.call:
                 out.append(f"{p.source}: 부름 · 무료")
             else:
@@ -59,7 +63,7 @@ class Estimate:
             "daily_cap_usd": self.cap_usd,
             "sources": [
                 {"source": p.source, "call": p.call, "count": p.count, "reason": p.reason,
-                 "estimate_usd": round(estimate_usd(p.source, p.count), 4) if p.call and p.source in PAID_PLATFORMS else 0.0}
+                 "estimate_usd": round(estimate_usd(p.source, p.count), 4) if p.call and p.source in PAID_SOURCES else 0.0}
                 for p in self.plans
             ],
         }
@@ -70,6 +74,8 @@ def estimate(req: Request, cfg: Config, store: Store, today: date) -> Estimate:
     kw = normalize_keyword(req.keyword)
     selected = parse_only(req.only)
     counts = clamp_counts({p: req.counts.get(p) for p in PAID_PLATFORMS})
+    # 유료 숫자 소스는 개수를 고르지 않는다 — 키워드에서 정해진다. 고른 때만 넣어 예전 저장본 키를 흔들지 않는다.
+    counts.update({s: n for s, n in data_counts(kw).items() if s in selected and s in PAID_DATA})
     spent = store.spent(today)
     youtube_left = cfg.youtube_cap - store.youtube_calls(today)
     plans = make_plan(selected, cfg.key_state(), counts, spent, cfg.daily_cap_usd, youtube_left=youtube_left)

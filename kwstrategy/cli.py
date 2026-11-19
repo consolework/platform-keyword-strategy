@@ -20,7 +20,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="kw-strategy", description="키워드 하나 → 플랫폼별 해시태그 · 키워드 공략과 근거 (JSON)")
     ap.add_argument("keyword")
     ap.add_argument("--only", help=(f"부를 소스 (쉼표). 기본 free(무료만: {', '.join(FREE_SOURCES)} — 네이트 · 줌은 카카오 키로, 구글은 키 없는 자동완성). "
-                                    f"가능: {', '.join(ALL_SOURCES)}, free, all. {' · '.join(STAGE2_SOURCES)}는 2단계(아직 준비 중, all에 안 들어감)"))
+                                    f"가능: {', '.join(ALL_SOURCES)}, free, all. {' · '.join(STAGE2_SOURCES)}는 2단계(아직 준비 중, all에 안 들어감). "
+                                    "google_volume(구글 월 검색량) · google_trend(구글 트렌드)는 유료 — free에 안 들고 all에 듦"))
     for p in PAID_PLATFORMS:
         ap.add_argument(f"--{p}", type=int, metavar="N", help=f"{p} 가져올 개수")
     ap.add_argument("--shop-category", help="쇼핑인사이트 분야 코드 (기본: 10개 분야 중 자동)", choices=sorted(SHOP_CATEGORIES))

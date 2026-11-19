@@ -1,0 +1,103 @@
+[{
+  "type": "keyword",
+  "keyword": "에어팟프로3",
+  "geo": "KR",
+  "timeRange": "today 12-m",
+  "property": "web",
+  "category": 0,
+  "averageInterest": 64.4,
+  "latestInterest": 50,
+  "peakInterest": 100,
+  "peakDate": "2026-02-22",
+  "trendSlopePctPerYear": -38,
+  "yoyChangePct": null,
+  "seasonality": null,
+  "breakoutQueries": [],
+  "risingQueries": [
+    {
+      "query": "에어 팟 프로 3 이어팁 교체",
+      "value": 250,
+      "formattedValue": "+250%",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 초기화",
+      "value": 200,
+      "formattedValue": "+200%",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 블루투스 연결",
+      "value": 200,
+      "formattedValue": "+200%",
+      "isBreakout": false
+    }
+  ],
+  "topQueries": [
+    {
+      "query": "에어 팟 프로 3",
+      "value": 100,
+      "formattedValue": "100",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 디시",
+      "value": 10,
+      "formattedValue": "10",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 3 세대 프로",
+      "value": 10,
+      "formattedValue": "10",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 케이스",
+      "value": 9,
+      "formattedValue": "9",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 가격",
+      "value": 5,
+      "formattedValue": "5",
+      "isBreakout": false
+    },
+    {
+      "query": "쿠팡 에어 팟 프로 3",
+      "value": 4,
+      "formattedValue": "4",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 갤럭시",
+      "value": 4,
+      "formattedValue": "4",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 초기화",
+      "value": 2,
+      "formattedValue": "2",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 블루투스 연결",
+      "value": 1,
+      "formattedValue": "1",
+      "isBreakout": false
+    },
+    {
+      "query": "에어 팟 프로 3 이어팁 교체",
+      "value": 1,
+      "formattedValue": "1",
+      "isBreakout": false
+    }
+  ],
+  "interestByRegion": null,
+  "comparison": null,
+  "interestOverTime": null,
+  "trendsUrl": "https://trends.google.com/trends/explore?q=%EC%97%90%EC%96%B4%ED%8C%9F%ED%94%84%EB%A1%9C3&date=today+12-m&geo=KR",
+  "scrapedAt": "2026-11-19T11:02:00.859Z"
+}]

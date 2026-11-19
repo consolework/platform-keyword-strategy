@@ -1,0 +1,152 @@
+[{
+  "keyword": "에어 팟 프로 3",
+  "search_volume": 27100,
+  "cpc": 0.435055,
+  "competition": "HIGH",
+  "competition_index": 71,
+  "low_top_of_page_bid": 0.169017,
+  "high_top_of_page_bid": 0.478019,
+  "monthly_searches": [
+    {
+      "year": 2025,
+      "month": "NOVEMBER",
+      "monthly_searches": 33100
+    },
+    {
+      "year": 2025,
+      "month": "DECEMBER",
+      "monthly_searches": 33100
+    },
+    {
+      "year": 2026,
+      "month": "JANUARY",
+      "monthly_searches": 27100
+    },
+    {
+      "year": 2026,
+      "month": "FEBRUARY",
+      "monthly_searches": 27100
+    },
+    {
+      "year": 2026,
+      "month": "MARCH",
+      "monthly_searches": 33100
+    },
+    {
+      "year": 2026,
+      "month": "APRIL",
+      "monthly_searches": 27100
+    },
+    {
+      "year": 2026,
+      "month": "MAY",
+      "monthly_searches": 27100
+    },
+    {
+      "year": 2026,
+      "month": "JUNE",
+      "monthly_searches": 27100
+    },
+    {
+      "year": 2026,
+      "month": "JULY",
+      "monthly_searches": 22200
+    },
+    {
+      "year": 2026,
+      "month": "AUGUST",
+      "monthly_searches": 22200
+    },
+    {
+      "year": 2026,
+      "month": "SEPTEMBER",
+      "monthly_searches": 33100
+    },
+    {
+      "year": 2026,
+      "month": "OCTOBER",
+      "monthly_searches": 22200
+    }
+  ],
+  "search_partners": false,
+  "language_code": "1012",
+  "location_code": "2410",
+  "spell": null,
+  "source": "google_ads"
+},
+{
+  "keyword": "에어 팟 프로",
+  "search_volume": 9900,
+  "cpc": 0.562496,
+  "competition": "HIGH",
+  "competition_index": 72,
+  "low_top_of_page_bid": 0.258755,
+  "high_top_of_page_bid": 0.720109,
+  "monthly_searches": [
+    {
+      "year": 2025,
+      "month": "NOVEMBER",
+      "monthly_searches": 12100
+    },
+    {
+      "year": 2025,
+      "month": "DECEMBER",
+      "monthly_searches": 9900
+    },
+    {
+      "year": 2026,
+      "month": "JANUARY",
+      "monthly_searches": 9900
+    },
+    {
+      "year": 2026,
+      "month": "FEBRUARY",
+      "monthly_searches": 12100
+    },
+    {
+      "year": 2026,
+      "month": "MARCH",
+      "monthly_searches": 12100
+    },
+    {
+      "year": 2026,
+      "month": "APRIL",
+      "monthly_searches": 9900
+    },
+    {
+      "year": 2026,
+      "month": "MAY",
+      "monthly_searches": 9900
+    },
+    {
+      "year": 2026,
+      "month": "JUNE",
+      "monthly_searches": 8100
+    },
+    {
+      "year": 2026,
+      "month": "JULY",
+      "monthly_searches": 8100
+    },
+    {
+      "year": 2026,
+      "month": "AUGUST",
+      "monthly_searches": 9900
+    },
+    {
+      "year": 2026,
+      "month": "SEPTEMBER",
+      "monthly_searches": 12100
+    },
+    {
+      "year": 2026,
+      "month": "OCTOBER",
+      "monthly_searches": 9900
+    }
+  ],
+  "search_partners": false,
+  "language_code": "1012",
+  "location_code": "2410",
+  "spell": null,
+  "source": "google_ads"
+}]

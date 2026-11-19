@@ -6,7 +6,7 @@ from typing import Any
 
 from . import parse as P
 from .intent import classify
-from .plan import SourcePlan
+from .plan import SourcePlan, volume_keywords
 from .strategy import ORDER, headline, platform_strategy, shopping_score, shortform_score
 
 PARSERS = {
@@ -24,7 +24,8 @@ NO_STRATEGY = ("nate", "zum")  # 다음 인덱스 대체 연결 — 근거만 �
 RECENT_SOURCES = (("daum", "daum_web"), ("youtube", "youtube"))
 # 의도 분류에 넣는 문서 제목의 출처. 네이버 오픈API(블로그 · 뉴스) 결과는 약관상 넣지 않는다 — 여기 없는 이름은 안 들어간다.
 INTENT_SAMPLE_SOURCES = ("daum", "youtube", "nate", "zum", "instagram", "threads", "tiktok", "coupang")
-# 검색량 표의 다른 포털 자리. 구글은 자동완성만 부르고 검색량(광고 키워드 플래너)은 아직 안 부른다.
+# 검색량 표의 다른 포털 자리. 구글 숫자는 google_volume(키워드 플래너) · google_trend(상대 관심도)를 골랐을 때만.
+# 빙은 한국 숫자가 없어 2단계 자리로 둔다.
 STAGE2_VOLUMES = (("google", "KR", "ko"), ("bing", "US", "en"))
 
 
@@ -42,20 +43,44 @@ def intent_samples(evs: dict[str, dict]) -> list[dict]:
     return out
 
 
-def volumes(naver: dict, by_plan: dict[str, SourcePlan]) -> list[dict]:
-    """포털별 검색량 표. 나라 · 언어 · 기간이 다르면 더하지 않는다 — 합계 칸 없음."""
+def google_volume_row(row: dict, kws: list[dict] | None, trend: dict | None, vol_status: str) -> dict:
+    """volumes 의 google 줄 채우기. vol_status: google_volume 의 상태 (ok · skipped · no_key · capped · error)."""
+    row["status"] = vol_status
+    if kws is not None:
+        me = kws[0] if kws else {}
+        row.update({"period": "최근 12개월 평균 (한 달)", "monthly_avg": me.get("monthly_avg"), "competition": me.get("competition"),
+                    "cpc_usd": me.get("cpc_usd"), "keywords": kws, "basis": P.GOOGLE_VOLUME_BASIS,
+                    "note": "띄어쓰기만 다른 말은 구글이 한 숫자로 묶어요 (google_keyword 칸) · 클릭 단가는 달러"})
+        if me.get("monthly_avg") is None:
+            row["status"] = "empty"
+    elif vol_status == "skipped":
+        row["note"] = P.GOOGLE_VOLUME_NOTE
+    if trend is not None:
+        row["trend"] = trend
+    return row
+
+
+def volumes(naver: dict, by_plan: dict[str, SourcePlan], data: dict[str, Any] | None = None, status: dict[str, str] | None = None) -> list[dict]:
+    """포털별 검색량 표. 나라 · 언어 · 기간이 다르면 더하지 않는다 — 합계 칸 없음.
+    data: {"google_volume": [줄...], "google_trend": {...}} (받은 것만), status: 유료 숫자 소스의 상태."""
+    data, status = data or {}, status or {}
     rows = [{"portal": "naver", "country": "KR", "language": "ko", "period": "최근 한 달", "status": naver["status"],
              "pc": _metric(naver, "PC 월 검색"), "mobile": _metric(naver, "모바일 월 검색"), "competition": _metric(naver, "광고 경쟁")}]
     for portal, country, lang in STAGE2_VOLUMES:
         p = by_plan.get(portal)
         if portal == "google":
-            # 고른 것은 자동완성. 검색량은 늘 not_implemented — 숫자를 지어내지 않는다.
-            row = {"portal": portal, "country": country, "language": lang, "status": "not_implemented" if p and p.reason != "skipped" else "skipped"}
-            if row["status"] == "not_implemented":
-                row["note"] = P.GOOGLE_VOLUME_NOTE
-            rows.append(row)
+            row = {"portal": portal, "country": country, "language": lang}
+            picked = any(by_plan.get(s) and by_plan[s].reason != "skipped" for s in ("google", "google_volume", "google_trend"))
+            vol_status = status.get("google_volume", "skipped")
+            if not picked:
+                rows.append({**row, "status": "skipped"})
+                continue
+            rows.append(google_volume_row(row, data.get("google_volume"), data.get("google_trend"), vol_status))
             continue
-        rows.append({"portal": portal, "country": country, "language": lang, "status": (p.reason or "not_implemented") if p else "skipped"})
+        row = {"portal": portal, "country": country, "language": lang, "status": (p.reason or "not_implemented") if p else "skipped"}
+        if row["status"] == "not_implemented":
+            row["note"] = P.BING_VOLUME_NOTE
+        rows.append(row)
     return rows
 
 
@@ -97,6 +122,19 @@ def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any],
             evs[src] = fn(keyword, raw, counts[src])
         else:
             evs[src] = fn(keyword, raw)
+    # 유료 숫자 소스 (플랫폼 카드 없음) → volumes 의 google 줄
+    data: dict[str, Any] = {}
+    data_status: dict[str, str] = {}
+    for src in ("google_volume", "google_trend"):
+        st = status_of(src)
+        data_status[src] = st or "ok"
+        if st is None:
+            raw = fetched[src].raw
+            data[src] = P.parse_google_volume(volume_keywords(keyword)[: by_plan[src].count or 1], raw) if src == "google_volume" else P.parse_google_trend(raw)
+    if "google_volume" in data and evs.get("google", {}).get("status") in ("ok", "empty"):
+        me = data["google_volume"][0] if data["google_volume"] else {}
+        evs["google"]["volume"] = {"status": "ok" if me.get("monthly_avg") is not None else "empty", "monthly_avg": me.get("monthly_avg"),
+                                   "period": "최근 12개월 평균 (한 달)", "basis": P.GOOGLE_VOLUME_BASIS}
     naver = evs.get("naver")
     shop, short = shopping_score(naver), shortform_score(evs)
     platforms = []
@@ -121,7 +159,7 @@ def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any],
         "platforms": platforms,
         "intent": classify(keyword, naver, intent_samples(evs), recent_evidence, today or fetched_at.date()),
         "recent_evidence": recent_evidence,
-        "volumes": volumes(evs["naver"], by_plan),
+        "volumes": volumes(evs["naver"], by_plan, data, data_status),
         "cost_usd": cost,
         "errors": errors,
         "rules": [
@@ -132,6 +170,7 @@ def build_report(keyword: str, plans: list[SourcePlan], fetched: dict[str, Any],
             "날짜는 글이 올라온 날(발행일)이에요",
             "네이트 · 줌은 다음 인덱스로 찾은 문서예요 — 자체 검색량이 아니에요",
             "구글은 자동완성 추천어예요 — 검색량이 아니에요",
+            "구글 검색량(google_volume)은 키워드 플래너의 12개월 평균이고, 트렌드(google_trend)는 0~100 상대값이에요 — 네이버 숫자와 더하지 않아요",
         ],
     }
 

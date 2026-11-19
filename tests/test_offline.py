@@ -27,7 +27,11 @@ from kwstrategy.strategy import detail_and_related  # noqa: E402
 FIX = ROOT / "tests" / "fixtures" / "airpods"
 EXTRA = json.loads((ROOT / "tests" / "fixtures" / "portal" / "daum_extra.json").read_text(encoding="utf-8"))
 KW = "에어팟프로3"
-ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "nate", "zum", "google", "threads", "instagram", "tiktok", "coupang")}
+ALL_KEYS = {s: True for s in ("naver", "datalab", "daum", "youtube", "nate", "zum", "google", "threads", "instagram", "tiktok", "coupang",
+                              "google_volume", "google_trend")}
+VOL = ROOT / "tests" / "fixtures" / "volume"  # 실측 원본 (2026-11-19, 에어팟프로3 · 에어팟프로, 한국 · 한국어)
+GV_ROWS = json.loads((VOL / "google_volume_airpods.json").read_text(encoding="utf-8"))
+GT_ROWS = json.loads((VOL / "google_trend_airpods.json").read_text(encoding="utf-8"))
 FAKE_SECRET = "SECRETVALUE123456"
 
 
@@ -38,7 +42,9 @@ def fixture(src: str) -> Fetched:
 
 def all_fetched() -> dict:
     """airpods 실측 + 실측에 없는 칸(다음 image · book · web_recent, 유튜브 recent, 네이트 · 줌)은 daum_extra.json 으로."""
-    out = {s: fixture(s) for s in ALL_KEYS if s not in ("nate", "zum")}
+    out = {s: fixture(s) for s in ALL_KEYS if s not in ("nate", "zum", "google_volume", "google_trend")}
+    out["google_volume"] = Fetched("google_volume", True, {"items": GV_ROWS}, 0.0214)
+    out["google_trend"] = Fetched("google_trend", True, {"items": GT_ROWS}, 0.0016)
     out["daum"].raw = {**out["daum"].raw, **{k: EXTRA[k] for k in ("image", "book", "web_recent")}}
     out["youtube"].raw = {**out["youtube"].raw, "recent": out["youtube"].raw["search"]}
     for site in ("nate", "zum"):
@@ -91,6 +97,10 @@ class FakeHttp:
             row = next((r for r in fixture("google").raw["queries"] if r["q"] == q), None)
             return (200, [q, row["suggestions"], [], {}]) if row else (200, [q, [], [], {}])
         if "api.apify.com" in url:
+            if Config().actor("google_volume") in url:
+                return 201, GV_ROWS
+            if Config().actor("google_trend") in url:
+                return 201, GT_ROWS
             for p in ("instagram", "tiktok", "threads", "coupang"):
                 if Config().actor(p) in url:
                     return 201, fixture(p).raw["items"]
@@ -432,7 +442,7 @@ class GoogleTests(unittest.TestCase):
         self.assertEqual(ev["status"], "ok")
         self.assertTrue(ev["suggestion_only"])
         self.assertIn("검색량 아님", ev["basis"])
-        self.assertEqual(ev["volume"]["status"], "not_implemented")
+        self.assertEqual(ev["volume"]["status"], "skipped", "검색량은 google_volume 을 골라야")
         kws = [r["keyword"] for r in ev["related"]]
         self.assertIn("에어팟프로3 페어링", kws)
         self.assertNotIn(KW, kws, "키워드 자신은 뺀다")
@@ -534,14 +544,19 @@ class ReportTests(unittest.TestCase):
         nv = r["volumes"][0]
         self.assertEqual((nv["country"], nv["language"], nv["period"]), ("KR", "ko", "최근 한 달"))
         self.assertGreater(nv["mobile"], 0)
-        self.assertEqual(r["volumes"][1]["status"], "not_implemented", "구글은 자동완성만 — 검색량은 아직")
-        self.assertIn("GOOGLE_ADS_DEVELOPER_TOKEN", r["volumes"][1]["note"])
+        self.assertEqual(r["volumes"][1]["status"], "ok", "all 에는 google_volume 이 든다")
         self.assertNotIn("pc", r["volumes"][1])
+        g = full_report(only="free")["volumes"][1]
+        self.assertEqual(g["status"], "skipped", "자동완성만 — 검색량은 google_volume 을 골라야")
+        self.assertIn("google_volume", g["note"])
+        self.assertIn("GOOGLE_ADS_DEVELOPER_TOKEN", g["note"], "광고 계정 길은 2단계로 적어 둔다")
+        self.assertNotIn("monthly_avg", g)
         self.assertEqual(full_report(only="naver")["volumes"][1]["status"], "skipped", "고르지 않음")
         keys = {**ALL_KEYS, "bing": True}
-        plans = make_plan(parse_only("all,google,bing"), keys, clamp_counts({}), 0, 2)
+        plans = make_plan(parse_only("free,bing"), keys, clamp_counts({}), 0, 2)
         r2 = build_report(KW, plans, all_fetched(), datetime(2026, 11, 19, 12, 0), clamp_counts({}))
-        self.assertEqual([v["status"] for v in r2["volumes"][1:]], ["not_implemented", "not_implemented"])
+        self.assertEqual([v["status"] for v in r2["volumes"][1:]], ["skipped", "not_implemented"])
+        self.assertIn("한국", r2["volumes"][2]["note"], "빙은 한국 숫자가 없다고 적는다")
 
     def test_one_failure_keeps_others(self):
         f = all_fetched()
@@ -604,7 +619,7 @@ class CliTests(unittest.TestCase):
     def test_spend_recorded_and_cap_respected(self):
         from kwstrategy.store import Store
 
-        Store(self.tmp).add_spent(date(2026, 11, 19), 1.99)
+        Store(self.tmp).add_spent(date(2026, 11, 19), 1.999)  # 남은 0.001 < 가장 싼 유료(트렌드 0.00155)
         http = FakeHttp()
         _, out, _ = run_cli([KW, "--only", "all"], self.cfg, http)
         r = json.loads(out)

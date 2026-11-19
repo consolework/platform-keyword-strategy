@@ -240,14 +240,84 @@ def parse_portal_site(platform: str, keyword: str, raw: dict) -> dict:
 
 # ---------------------------------------------------------------- 구글 자동완성
 
-GOOGLE_VOLUME_NOTE = "구글 검색량은 광고 키워드 플래너(2단계, GOOGLE_ADS_DEVELOPER_TOKEN 등 계정 필요) — 아직 안 불러요"
+GOOGLE_VOLUME_NOTE = ("구글 검색량은 --only google_volume(유료, 말 1개 약 0.011달러 · 키워드 플래너 값을 Apify 수집기로)으로 불러요. "
+                      "광고 계정 직접 연결(GOOGLE_ADS_DEVELOPER_TOKEN 등)은 2단계 — 아직 안 해요")
+BING_VOLUME_NOTE = ("빙 검색량은 마이크로소프트가 미국 · 영국 · 캐나다 · 호주 · 독일 · 프랑스(영어 · 프랑스어 · 독일어)만 내줘요 — "
+                    "한국 · 한국어 숫자는 없어요. 광고 계정 직접 연결(BING_ADS_*)도 2단계 — 아직 안 해요")
+GOOGLE_VOLUME_BASIS = "구글 광고 키워드 플래너 값 · 한국 · 한국어 · 구글 검색만 · Apify 수집기 aitorsm~keyword-volume 경유 (광고 계정 없이)"
+GOOGLE_TREND_BASIS = "구글 트렌드 · 한국 · 최근 12개월 · Apify 수집기 kwerix~google-trends-api 경유"
+COMPETITION_KO = {"LOW": "낮음", "MEDIUM": "중간", "HIGH": "높음"}
+MONTHS = {m: i for i, m in enumerate(("JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER",
+                                       "OCTOBER", "NOVEMBER", "DECEMBER"), 1)}
+
+
+def _num(v: Any) -> float | int | None:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def parse_google_volume(asked: list[str], raw: dict) -> list[dict]:
+    """키워드 플래너 줄 → [{keyword(넣은 말), google_keyword(구글이 묶은 말), monthly_avg, competition, competition_index,
+    cpc_usd, top_bid_usd, monthly[{month, searches}]}]. 넣은 말 순서대로, 구글이 안 준 말은 monthly_avg=None.
+    숫자는 받은 그대로 — 없으면 None (지어내지 않음). 띄어쓰기만 다른 말은 구글이 한 줄로 묶는다."""
+    items = [r for r in ((raw or {}).get("items") or []) if isinstance(r, dict)]
+    by_squash = {}
+    for r in items:
+        by_squash.setdefault(squash(r.get("keyword", "")), r)
+    out = []
+    for kw in asked:
+        r = by_squash.get(squash(kw))
+        if r is None:
+            out.append({"keyword": kw, "google_keyword": None, "monthly_avg": None, "note": "구글이 숫자를 주지 않았어요"})
+            continue
+        monthly = []
+        for m in r.get("monthly_searches") or []:
+            mi, y, n = MONTHS.get(str(m.get("month", "")).upper()), m.get("year"), _num(m.get("monthly_searches"))
+            if mi and isinstance(y, int):
+                monthly.append({"month": f"{y:04d}-{mi:02d}", "searches": n})
+        monthly.sort(key=lambda x: x["month"])
+        lo, hi = _num(r.get("low_top_of_page_bid")), _num(r.get("high_top_of_page_bid"))
+        out.append({
+            "keyword": kw,
+            "google_keyword": r.get("keyword"),
+            "monthly_avg": _num(r.get("search_volume")),
+            "competition": COMPETITION_KO.get(str(r.get("competition") or "").upper()),
+            "competition_index": _num(r.get("competition_index")),
+            "cpc_usd": round(r["cpc"], 3) if _num(r.get("cpc")) is not None else None,
+            "top_bid_usd": [round(lo, 3), round(hi, 3)] if lo is not None and hi is not None else None,
+            "monthly": monthly,
+        })
+    return out
+
+
+def parse_google_trend(raw: dict) -> dict:
+    """구글 트렌드 한 줄 → 상대 관심도 요약. 0~100 은 '그 기간 가장 높은 때 = 100' 인 상대값 — 검색 횟수가 아니다."""
+    items = [r for r in ((raw or {}).get("items") or []) if isinstance(r, dict) and r.get("type", "keyword") == "keyword"]
+    if not items:
+        return {"status": "empty", "basis": GOOGLE_TREND_BASIS}
+    r = items[0]
+    url = r.get("trendsUrl") or ""
+    return {
+        "status": "ok",
+        "basis": GOOGLE_TREND_BASIS,
+        "scale": "0~100 상대 관심도 (그 기간 가장 높은 때 = 100) — 검색 횟수가 아니에요",
+        "period": "최근 12개월",
+        "average": _num(r.get("averageInterest")),
+        "latest": _num(r.get("latestInterest")),
+        "peak_date": r.get("peakDate") or None,
+        "slope_pct_per_year": _num(r.get("trendSlopePctPerYear")),
+        "rising": [{"query": " ".join(str(q.get("query", "")).split()), "change": q.get("formattedValue"), "breakout": bool(q.get("isBreakout"))}
+                   for q in (r.get("risingQueries") or [])[:10] if isinstance(q, dict) and q.get("query")],
+        "top": [{"query": " ".join(str(q.get("query", "")).split()), "value": _num(q.get("value"))}
+                for q in (r.get("topQueries") or [])[:10] if isinstance(q, dict) and q.get("query")],
+        "url": url if _http_url(url) else "",
+    }
 
 
 def parse_google(keyword: str, raw: dict) -> dict:
     """구글 자동완성 추천어 → related (처음 나온 순서 · 겹치면 한 번). 검색량 숫자는 없다 — 지어내지 않는다.
     related 한 줄: {keyword, query(어느 말에서 나왔나), rank(그 말 안 순서, 1부터)}. 키워드 자신 · 넣은 말 그대로는 뺀다."""
     ev = evidence("google", "ok", "구글 자동완성 추천어 · 한국 · 한국어 · 검색량 아님 (순서는 구글이 보여 준 순서) · 키 없는 공개 주소",
-                  suggestion_only=True, volume={"status": "not_implemented", "note": GOOGLE_VOLUME_NOTE})
+                  suggestion_only=True, volume={"status": "skipped", "note": GOOGLE_VOLUME_NOTE})
     me = squash(keyword)
     seen: set[str] = set()
     asked, failed = 0, 0
